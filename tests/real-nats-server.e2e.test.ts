@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { headers, type NatsConnection } from '@nats-io/nats-core'
 import { createWebSocketAdapter } from '../src/adapters/web'
-import { connectWithAdapter } from '../src/core/connect'
+import { connectWithAdapter } from '../src/core/connection'
+import { headers } from '../src/core/headers'
+import type { NatsConnection } from '../src/core/types'
 import { connect as webConnect } from '../src/web'
 
 const e2eUrl = process.env.NATS_E2E_URL?.trim() || ''

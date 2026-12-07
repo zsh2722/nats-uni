@@ -22,22 +22,38 @@ function matchSubject(pattern: string, subject: string): boolean {
 }
 
 /**
- * 在节点隔离沙箱中精确复刻微信小程序 WASubContext 运行时：
- * - 全局不含 URL / AbortController / queueMicrotask / WebSocket / crypto / window / document / process / Buffer
- * - 函数包装形参也将 URL / AbortController / queueMicrotask / WebSocket / window / document 显式遮蔽为 undefined
- * - 仅在词法作用域注入 uni（connectSocket）和 wx（异步 getRandomValues），且不挂在 globalThis 上
+ * 严格双 Realm 微信小程序沙箱测试：
+ * - mainContext (模拟 WAServiceMainContext): 生成跨 Realm 的 ArrayBuffer（对 subContext 而言 instanceof ArrayBuffer === false）
+ * - subContext (模拟 WASubContext): 全局缺少 URL/AbortController/queueMicrotask/WebSocket/crypto/window/document/process/Buffer/BigInt，
+ *   且包装函数形参也显式将上述符号全部遮蔽为 undefined；仅词法作用域提供 uni 和 wx。
  */
-describe('微信小程序 WASubContext 遮蔽沙箱产物级实测', () => {
-  it('dist/index.cjs 在严格遮蔽沙箱内完整跑通 connect / subscribe / publish / request(nuid) / drain', async () => {
+describe('微信小程序双 Realm 严格沙箱产物级实测', () => {
+  it('dist/index.cjs 在双 Realm 跨上下文且遮蔽全局下完整跑通连接、中文 JSON、Headers、request 与 drain', async () => {
     if (!fs.existsSync(distCjsPath)) {
       throw new Error(`Missing build output at ${distCjsPath}. Run "npm run build" before testing.`)
     }
 
     const bundleCode = fs.readFileSync(distCjsPath, 'utf8')
 
-    // 确认构建产物中不包含 ES5 转译会炸的 BigInt 幂运算或未屏蔽的 Node crypto 引用
-    expect(bundleCode).not.toMatch(/BigInt\(base\)/)
-    expect(bundleCode).not.toMatch(/1n << 32n/)
+    // 静态守护断言：产物绝对不含以下微信小程序高危模式
+    expect(bundleCode).not.toMatch(/BigInt\s*\(/)
+    expect(bundleCode).not.toMatch(/\b\d+n\b/)
+    expect(bundleCode).not.toMatch(/\*\*/)
+    expect(bundleCode).not.toMatch(/instanceof\s+ArrayBuffer/)
+    expect(bundleCode).not.toMatch(/instanceof\s+Uint8Array/)
+    expect(bundleCode).not.toMatch(/\bnew URL\s*\(/)
+    expect(bundleCode).not.toMatch(/\bnew AbortController\s*\(/)
+    expect(bundleCode).not.toMatch(/require\(["']crypto["']\)/)
+
+    // 独立创建 WAServiceMainContext Realm，用于制造真实跨 Realm 的 ArrayBuffer
+    const mainRealm = vm.createContext({ Uint8Array })
+    const toForeignArrayBuffer = (bytes: Uint8Array): ArrayBuffer => {
+      const ctor = vm.runInContext(
+        '(arr) => { const u = new Uint8Array(arr.length); for (let i = 0; i < arr.length; i++) u[i] = arr[i]; return u.buffer; }',
+        mainRealm
+      ) as (arr: Uint8Array) => ArrayBuffer
+      return ctor(bytes)
+    }
 
     const te = new TextEncoder()
     const td = new TextDecoder()
@@ -54,7 +70,8 @@ describe('微信小程序 WASubContext 遮蔽沙箱产物级实测', () => {
         let onCloseCb: ((res: { code: number; reason: string }) => void) | undefined
 
         const emitServer = (text: string) => {
-          onMessageCb?.({ data: te.encode(text).buffer })
+          // 刻意返回来自另一个 Realm 的 ArrayBuffer！
+          onMessageCb?.({ data: toForeignArrayBuffer(te.encode(text)) })
         }
 
         const processClientData = () => {
@@ -97,10 +114,12 @@ describe('微信小程序 WASubContext 遮蔽沙箱产物级实测', () => {
             if (line === 'PING') {
               emitServer('PONG\r\n')
             } else if (line.startsWith('SUB ')) {
-              const [, subject, sid] = line.split(' ')
+              const parts = line.split(' ')
+              const subject = parts[1]
+              const sid = parts[parts.length - 1]
               if (subject && sid) subs.set(sid, subject)
             } else if (line.startsWith('UNSUB ')) {
-              const [, sid] = line.split(' ')
+              const sid = line.split(' ')[1]
               if (sid) subs.delete(sid)
             }
           }
@@ -140,8 +159,9 @@ describe('微信小程序 WASubContext 遮蔽沙箱产物级实测', () => {
         length: number
         success?: (res: { randomValues: ArrayBuffer }) => void
       }) {
-        const bytes = new Uint8Array(randomBytes(opts.length))
-        queueMicrotask(() => opts.success?.({ randomValues: bytes.buffer }))
+        // 刻意返回来自 WAServiceMainContext Realm 的跨上下文 ArrayBuffer！
+        const foreignBuf = toForeignArrayBuffer(new Uint8Array(randomBytes(opts.length)))
+        queueMicrotask(() => opts.success?.({ randomValues: foreignBuf }))
       },
     }
 
@@ -195,13 +215,13 @@ describe('微信小程序 WASubContext 遮蔽沙箱产物级实测', () => {
 
     const mod = { exports: {} as Record<string, unknown> }
     const wrapped = `
-      (function(module, exports, uni, wx, URL, AbortController, queueMicrotask, WebSocket, window, document, process, Buffer) {
+      (function(module, exports, uni, wx, URL, AbortController, queueMicrotask, WebSocket, window, document, process, Buffer, BigInt) {
         ${bundleCode}
       })
     `
 
-    const context = vm.createContext(sandboxGlobal)
-    const runner = vm.runInContext(wrapped, context) as (
+    const subContext = vm.createContext(sandboxGlobal)
+    const runner = vm.runInContext(wrapped, subContext) as (
       m: typeof mod,
       e: typeof mod.exports,
       u: typeof uniLexical,
@@ -244,8 +264,8 @@ describe('微信小程序 WASubContext 遮蔽沙箱产物级实测', () => {
     expect(received).toEqual(['{"command":"/media/status","title":"青花瓷"}'])
     sub.unsubscribe()
 
-    const reply = await nc.request('echo.wx', '你好微信沙箱', { timeout: 2000 })
-    expect(reply.string()).toBe('wx-reply:你好微信沙箱')
+    const reply = await nc.request('echo.wx', '你好双Realm微信沙箱', { timeout: 2000 })
+    expect(reply.string()).toBe('wx-reply:你好双Realm微信沙箱')
 
     await nc.drain()
     expect(nc.isClosed()).toBe(true)

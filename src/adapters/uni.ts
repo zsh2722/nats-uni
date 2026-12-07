@@ -1,11 +1,11 @@
-import {
-  NatsUniError,
-  type SocketAdapter,
-  type SocketCloseEvent,
-  type SocketConnectOptions,
-  type SocketErrorEvent,
-  type SocketMessageEvent,
-  type SocketTaskLike,
+import { NatsUniError } from '../core/errors'
+import type {
+  SocketAdapter,
+  SocketCloseEvent,
+  SocketConnectOptions,
+  SocketErrorEvent,
+  SocketMessageEvent,
+  SocketTaskLike,
 } from '../core/types'
 
 export interface UniSocketTask {
@@ -39,15 +39,11 @@ export interface UniGlobalLike {
 declare const uni: UniGlobalLike | undefined
 
 /**
- * 读取 uni-app 运行时全局对象：优先读取自定义注入实例，其次读取词法全局 `uni`，最后回退 `globalThis.uni`。
+ * 读取 uni-app 运行时全局对象：优先读取自定义注入，其次读取词法全局 `uni`，最后回退 `globalThis.uni`。
  */
 export function getUniRuntime(customUni?: UniGlobalLike): UniGlobalLike | undefined {
-  if (customUni) {
-    return customUni
-  }
-  if (typeof uni !== 'undefined' && uni) {
-    return uni
-  }
+  if (customUni) return customUni
+  if (typeof uni !== 'undefined' && uni) return uni
   return (globalThis as { uni?: UniGlobalLike }).uni
 }
 
@@ -63,8 +59,7 @@ function resolveUniGlobal(customUni?: UniGlobalLike): UniGlobalLike {
 }
 
 /**
- * 创建 uni-app 跨端 Socket 适配器（兼容 App / 小程序 / H5 的 `uni.connectSocket`）。
- * 传入 `complete: () => {}` 以确保 uni-app 始终同步返回 `SocketTask` 实例。
+ * 创建 uni-app 跨端 Socket 适配器（兼容 H5 / 微信小程序 / App 的 `uni.connectSocket`）。
  */
 export function createUniSocketAdapter(customUni?: UniGlobalLike): SocketAdapter {
   const uniRuntime = resolveUniGlobal(customUni)
@@ -77,7 +72,7 @@ export function createUniSocketAdapter(customUni?: UniGlobalLike): SocketAdapter
         ...(options.headers ? { header: options.headers } : {}),
         ...(options.protocols ? { protocols: options.protocols } : {}),
         ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
-        // uni-app 中只有传入了回调函数（如 complete），connectSocket 才会返回 SocketTask 而非 Promise
+        // uni-app 中传入回调函数才会同步返回 SocketTask 而非 Promise
         complete: () => {},
       })
 
@@ -94,7 +89,12 @@ export function createUniSocketAdapter(customUni?: UniGlobalLike): SocketAdapter
             task.send({
               data,
               success: () => resolve(),
-              fail: (err) => reject(err instanceof Error ? err : new Error(String((err as { errMsg?: string })?.errMsg || err))),
+              fail: (err) =>
+                reject(
+                  err instanceof Error
+                    ? err
+                    : new Error(String((err as { errMsg?: string })?.errMsg || err))
+                ),
             })
           })
         },

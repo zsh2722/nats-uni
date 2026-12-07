@@ -1,3 +1,4 @@
+import vm from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createUniSocketAdapter,
@@ -12,7 +13,7 @@ import {
   type WxGlobalLike,
   type WxSocketTask,
 } from '../src/adapters/wx'
-import { NatsUniError } from '../src/core/types'
+import { NatsUniError } from '../src/core/errors'
 
 describe('platform adapters', () => {
   it('createUniSocketAdapter 正确传递 complete 回调与握手选项', async () => {
@@ -58,7 +59,15 @@ describe('platform adapters', () => {
     expect(sent).toEqual([buf])
   })
 
-  it('createWxSocketAdapter 与 createWxRandomSource 适配微信小程序 API', async () => {
+  it('createWxRandomSource 能兼容微信跨 Realm 返回的 ArrayBuffer', async () => {
+    const mainRealm = vm.createContext({})
+    const foreignRandomAb = vm.runInContext(
+      'new Uint8Array([9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 11, 12, 13, 14, 15, 16]).buffer',
+      mainRealm
+    ) as ArrayBuffer
+
+    expect(foreignRandomAb instanceof ArrayBuffer).toBe(false)
+
     const connectSocket = vi.fn((): WxSocketTask => ({
       send: ({ success }) => success?.(),
       close: () => {},
@@ -70,9 +79,8 @@ describe('platform adapters', () => {
 
     const fakeWx: WxGlobalLike = {
       connectSocket,
-      getRandomValues({ length, success }) {
-        const bytes = new Uint8Array(length).fill(9)
-        success?.({ randomValues: bytes.buffer })
+      getRandomValues({ success }) {
+        success?.({ randomValues: foreignRandomAb })
       },
     }
 
@@ -82,9 +90,8 @@ describe('platform adapters', () => {
     expect(connectSocket).toHaveBeenCalledTimes(1)
 
     const randomSource = createWxRandomSource(fakeWx)
-    const buf = await randomSource(16)
-    expect(new Uint8Array(buf)).toHaveLength(16)
-    expect(new Uint8Array(buf)[0]).toBe(9)
+    const out = await randomSource(16)
+    expect(Array.from(new Uint8Array(out))).toEqual([9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 11, 12, 13, 14, 15, 16])
   })
 
   it('缺少 wx.getRandomValues 时显式抛出 CRYPTO_UNAVAILABLE', () => {

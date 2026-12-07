@@ -1,27 +1,173 @@
-import type { ConnectionOptions } from '@nats-io/nats-core'
+export type Payload = Uint8Array | string
 
-/**
- * 标准化的结构错误码，便于调用方精准定位运行环境或适配器问题。
- */
-export type NatsUniErrorCode =
-  | 'UNSUPPORTED_RUNTIME'
-  | 'CRYPTO_UNAVAILABLE'
-  | 'CRYPTO_POOL_EXHAUSTED'
-  | 'SOCKET_CONNECT_FAILED'
-  | 'INVALID_URL'
-  | 'INVALID_OPTION'
+export type MsgCallback<T = Msg> = (err: Error | null, msg: T) => void | Promise<void>
 
-/**
- * nats-uni 抛出的显式异常，不静默吞错或隐式降级。
- */
-export class NatsUniError extends Error {
-  readonly code: NatsUniErrorCode
+export interface ServerInfo {
+  auth_required?: boolean
+  client_id: number
+  client_ip?: string
+  cluster?: string
+  connect_urls?: string[]
+  git_commit?: string
+  go: string
+  headers?: boolean
+  host: string
+  jetstream?: boolean
+  ldm?: boolean
+  max_payload: number
+  nonce?: string
+  port: number
+  proto: number
+  server_id: string
+  server_name: string
+  tls_available?: boolean
+  tls_required?: boolean
+  tls_verify?: boolean
+  version: string
+  api_lvl?: number
+}
 
-  constructor(code: NatsUniErrorCode, message: string, options?: ErrorOptions) {
-    super(message, options)
-    this.name = 'NatsUniError'
-    this.code = code
-  }
+export interface Stats {
+  inBytes: number
+  outBytes: number
+  inMsgs: number
+  outMsgs: number
+}
+
+export type DisconnectStatus = { type: 'disconnect'; server: string }
+export type ReconnectStatus = { type: 'reconnect'; server: string }
+export type ReconnectingStatus = { type: 'reconnecting' }
+export type ClusterUpdateStatus = { type: 'update'; added?: string[]; deleted?: string[] }
+export type LDMStatus = { type: 'ldm'; server: string }
+export type ServerErrorStatus = { type: 'error'; error: Error }
+export type ClientPingStatus = { type: 'ping'; pendingPings: number }
+export type StaleConnectionStatus = { type: 'staleConnection' }
+export type ForceReconnectStatus = { type: 'forceReconnect' }
+export type CloseStatus = { type: 'close' }
+
+export type Status =
+  | DisconnectStatus
+  | ReconnectStatus
+  | ReconnectingStatus
+  | ClusterUpdateStatus
+  | LDMStatus
+  | ServerErrorStatus
+  | ClientPingStatus
+  | StaleConnectionStatus
+  | ForceReconnectStatus
+  | CloseStatus
+
+export const Match = {
+  Exact: 'exact',
+  CanonicalMIME: 'canonical',
+  IgnoreCase: 'insensitive',
+} as const
+export type Match = (typeof Match)[keyof typeof Match]
+
+export interface MsgHdrs extends Iterable<[string, string[]]> {
+  hasError: boolean
+  status: string
+  code: number
+  description: string
+  get(k: string, match?: Match): string
+  set(k: string, v: string, match?: Match): void
+  append(k: string, v: string, match?: Match): void
+  has(k: string, match?: Match): boolean
+  keys(): string[]
+  values(k: string, match?: Match): string[]
+  delete(k: string, match?: Match): void
+  last(k: string, match?: Match): string
+}
+
+export interface PublishOptions {
+  reply?: string
+  headers?: MsgHdrs
+}
+
+export interface Msg {
+  subject: string
+  sid: number
+  reply?: string
+  data: Uint8Array
+  headers?: MsgHdrs
+  respond(data?: Payload, opts?: PublishOptions): boolean
+  json<T = unknown>(): T
+  string(): string
+}
+
+export interface SubscriptionOptions {
+  queue?: string
+  max?: number
+  timeout?: number
+  callback?: MsgCallback<Msg>
+}
+
+export interface Subscription extends AsyncIterable<Msg> {
+  unsubscribe(max?: number): void
+  drain(): Promise<void>
+  isDraining(): boolean
+  isClosed(): boolean
+  getSubject(): string
+  getMax(): number | undefined
+  getReceived(): number
+  getProcessed(): number
+  getPending(): number
+  getID(): number
+  readonly closed: Promise<void | Error>
+}
+
+export interface RequestOptions {
+  timeout?: number
+  headers?: MsgHdrs
+  noMux?: boolean
+  reply?: string
+}
+
+export type Authenticator =
+  | { auth_token?: string; user?: string; pass?: string; jwt?: string }
+  | ((nonce?: string) => { auth_token?: string; user?: string; pass?: string; jwt?: string } | Promise<{ auth_token?: string; user?: string; pass?: string; jwt?: string }>)
+
+export interface ConnectionOptions {
+  servers?: string[] | string
+  name?: string
+  token?: string
+  user?: string
+  pass?: string
+  authenticator?: Authenticator
+  echo?: boolean
+  noEcho?: boolean
+  pedantic?: boolean
+  verbose?: boolean
+  headers?: boolean
+  timeout?: number
+  pingInterval?: number
+  maxPingOut?: number
+  reconnect?: boolean
+  maxReconnectAttempts?: number
+  reconnectTimeWait?: number
+  reconnectJitter?: number
+  waitOnFirstConnect?: boolean
+  ignoreClusterUpdates?: boolean
+  inboxPrefix?: string
+  debug?: boolean
+}
+
+export interface NatsConnection {
+  info?: ServerInfo
+  closed(): Promise<void | Error>
+  close(): Promise<void>
+  publish(subject: string, payload?: Payload, options?: PublishOptions): void
+  subscribe(subject: string, opts?: SubscriptionOptions): Subscription
+  request(subject: string, payload?: Payload, opts?: RequestOptions): Promise<Msg>
+  flush(): Promise<void>
+  drain(): Promise<void>
+  isClosed(): boolean
+  isDraining(): boolean
+  getServer(): string
+  status(): AsyncIterable<Status>
+  stats(): Stats
+  rtt(): Promise<number>
+  reconnect(): Promise<void>
 }
 
 export interface SocketOpenEvent {
@@ -72,13 +218,10 @@ export interface SocketAdapter {
 }
 
 /**
- * 平台密码学安全随机字节源（用于非标准环境填充 W3C crypto 熵池）。
+ * 平台密码学安全随机字节源（例如微信小程序 `wx.getRandomValues`）。
  */
 export type RandomBytesSource = (length: number) => Promise<ArrayBuffer | Uint8Array>
 
-/**
- * nats-uni 连接参数，完全兼容 @nats-io/nats-core ConnectionOptions。
- */
 export interface UniNatsConnectionOptions extends ConnectionOptions {
   /** 自定义 Socket 适配器（优先级高于自动环境检测） */
   adapter?: SocketAdapter
@@ -94,6 +237,4 @@ export interface UniNatsConnectionOptions extends ConnectionOptions {
    * 未设置: 按各服务端 URL 协议决定（裸主机默认 wss）。
    */
   wssOnly?: boolean | null
-  /** 微信小程序等非标准环境预热安全随机熵池大小（字节，默认 256） */
-  cryptoPoolSize?: number
 }

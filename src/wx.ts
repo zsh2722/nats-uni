@@ -1,27 +1,14 @@
-import type { NatsConnection } from '@nats-io/nats-core'
 import {
   createWxRandomSource,
   createWxSocketAdapter,
+  getWxRuntime,
   type WxGlobalLike,
 } from './adapters/wx'
-import { connectWithAdapter } from './core/connect'
-import { hasNativeGetRandomValues, prepareCryptoEntropy } from './core/runtime-crypto'
-import type { UniNatsConnectionOptions } from './core/types'
+import { connectWithAdapter } from './core/connection'
+import { feedEntropy } from './core/nuid'
+import type { NatsConnection, UniNatsConnectionOptions } from './core/types'
 
-export * from '@nats-io/nats-core'
-export {
-  NatsUniError,
-  type NatsUniErrorCode,
-  type RandomBytesSource,
-  type SocketAdapter,
-  type SocketCloseEvent,
-  type SocketConnectOptions,
-  type SocketErrorEvent,
-  type SocketMessageEvent,
-  type SocketOpenEvent,
-  type SocketTaskLike,
-  type UniNatsConnectionOptions,
-} from './core/types'
+export * from './exports'
 export {
   createWxRandomSource,
   createWxSocketAdapter,
@@ -29,30 +16,31 @@ export {
   type WxGlobalLike,
   type WxSocketTask,
 } from './adapters/wx'
-export { connectWithAdapter } from './core/connect'
-export { normalizeWsUrl } from './core/url'
 
 /**
- * 显式预热微信小程序标准 Web Crypto 安全熵池（基于 `wx.getRandomValues`）。
+ * 显式使用 `wx.getRandomValues` 预热 NUID 安全熵池。
  */
-export async function prepareWxCrypto(
-  options?: { poolSize?: number; refillThreshold?: number },
-  customWx?: WxGlobalLike
-): Promise<void> {
-  if (hasNativeGetRandomValues()) {
-    return
-  }
-  await prepareCryptoEntropy(createWxRandomSource(customWx), options)
+export async function prepareWxCrypto(length = 64, customWx?: WxGlobalLike): Promise<void> {
+  const bytes = await createWxRandomSource(customWx)(length)
+  feedEntropy(bytes)
 }
 
 /**
- * 微信小程序标准入口：自动准备 `wx.getRandomValues` 安全熵池并通过 `wx.connectSocket` 建连。
+ * 原生微信小程序 / Taro 标准连接入口。
  */
 export async function connect(
   opts: UniNatsConnectionOptions = {},
   customWx?: WxGlobalLike
 ): Promise<NatsConnection> {
-  await prepareWxCrypto({ poolSize: opts.cryptoPoolSize }, customWx)
-  const adapter = opts.adapter ?? createWxSocketAdapter(customWx)
+  const wxRuntime = getWxRuntime(customWx)
+  if (wxRuntime && typeof wxRuntime.getRandomValues === 'function') {
+    try {
+      await prepareWxCrypto(64, wxRuntime)
+    } catch {
+      // 不阻断基本连接建立
+    }
+  }
+
+  const adapter = opts.adapter ?? createWxSocketAdapter(wxRuntime)
   return connectWithAdapter(adapter, opts)
 }

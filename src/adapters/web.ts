@@ -1,27 +1,26 @@
-import {
-  NatsUniError,
-  type SocketAdapter,
-  type SocketCloseEvent,
-  type SocketConnectOptions,
-  type SocketErrorEvent,
-  type SocketMessageEvent,
-  type SocketTaskLike,
+import { NatsUniError } from '../core/errors'
+import type {
+  SocketAdapter,
+  SocketCloseEvent,
+  SocketConnectOptions,
+  SocketErrorEvent,
+  SocketMessageEvent,
+  SocketTaskLike,
 } from '../core/types'
 
 export type WebSocketConstructor = new (url: string, protocols?: string | string[]) => WebSocket
 
+export function getWebSocketConstructor(customCtor?: WebSocketConstructor): WebSocketConstructor | undefined {
+  if (customCtor) return customCtor
+  if (typeof WebSocket === 'function') return WebSocket
+  return (globalThis as { WebSocket?: WebSocketConstructor }).WebSocket
+}
+
 /**
- * 创建基于标准 W3C WebSocket 的适配器（主要用于统一接口或扩展测试）。
- * 注：在 `nats-uni/web` 入口中默认直通 `@nats-io/nats-core` 原生 `wsconnect`，零额外开销。
+ * 标准 W3C WebSocket 适配器（用于 H5 / Node 22+ / Deno / Bun）。
  */
-export function createWebSocketAdapter(
-  WebSocketCtor?: WebSocketConstructor
-): SocketAdapter {
-  const Ctor =
-    WebSocketCtor ??
-    (typeof WebSocket === 'function'
-      ? WebSocket
-      : (globalThis as { WebSocket?: WebSocketConstructor }).WebSocket)
+export function createWebSocketAdapter(WebSocketCtor?: WebSocketConstructor): SocketAdapter {
+  const Ctor = getWebSocketConstructor(WebSocketCtor)
   if (typeof Ctor !== 'function') {
     throw new NatsUniError(
       'UNSUPPORTED_RUNTIME',
@@ -32,9 +31,10 @@ export function createWebSocketAdapter(
   return {
     name: 'web',
     connect(options: SocketConnectOptions): SocketTaskLike {
-      const ws = options.protocols && options.protocols.length > 0
-        ? new Ctor(options.url, options.protocols)
-        : new Ctor(options.url)
+      const ws =
+        options.protocols && options.protocols.length > 0
+          ? new Ctor(options.url, options.protocols)
+          : new Ctor(options.url)
       ws.binaryType = 'arraybuffer'
 
       let openListener: ((event: Record<string, never>) => void) | null = null
@@ -56,8 +56,8 @@ export function createWebSocketAdapter(
         })
       }
       ws.onerror = (evt: Event) => {
-        const message = (evt as { message?: string }).message
-        errorListener?.({ message, error: evt })
+        const errEvt = evt as { message?: string; error?: unknown }
+        errorListener?.({ message: errEvt.message, error: errEvt.error ?? evt })
       }
 
       return {

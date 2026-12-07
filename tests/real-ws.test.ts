@@ -3,7 +3,7 @@ import http from 'node:http'
 import type { Socket } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createWebSocketAdapter } from '../src/adapters/web'
-import { connectWithAdapter } from '../src/core/connect'
+import { connectWithAdapter } from '../src/core/connection'
 import { connect as webConnect } from '../src/web'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'

@@ -1,12 +1,13 @@
-import {
-  NatsUniError,
-  type RandomBytesSource,
-  type SocketAdapter,
-  type SocketCloseEvent,
-  type SocketConnectOptions,
-  type SocketErrorEvent,
-  type SocketMessageEvent,
-  type SocketTaskLike,
+import { toUint8Array } from '../core/binary'
+import { NatsUniError } from '../core/errors'
+import type {
+  RandomBytesSource,
+  SocketAdapter,
+  SocketCloseEvent,
+  SocketConnectOptions,
+  SocketErrorEvent,
+  SocketMessageEvent,
+  SocketTaskLike,
 } from '../core/types'
 
 export interface WxSocketTask {
@@ -36,23 +37,19 @@ export interface WxGlobalLike {
   }): WxSocketTask
   getRandomValues?(options: {
     length: number
-    success?: (res: { randomValues: ArrayBuffer }) => void
+    success?: (res: { randomValues: ArrayBuffer | Uint8Array }) => void
     fail?: (err: unknown) => void
-  }): Promise<{ randomValues: ArrayBuffer }> | void
+  }): Promise<{ randomValues: ArrayBuffer | Uint8Array }> | void
 }
 
 declare const wx: WxGlobalLike | undefined
 
 /**
- * 读取微信小程序运行时全局对象：优先读取自定义注入实例，其次读取词法全局 `wx`，最后回退 `globalThis.wx`。
+ * 读取微信小程序运行时全局对象：优先读取自定义注入，其次读取词法全局 `wx`，最后回退 `globalThis.wx`。
  */
 export function getWxRuntime(customWx?: WxGlobalLike): WxGlobalLike | undefined {
-  if (customWx) {
-    return customWx
-  }
-  if (typeof wx !== 'undefined' && wx) {
-    return wx
-  }
+  if (customWx) return customWx
+  if (typeof wx !== 'undefined' && wx) return wx
   return (globalThis as { wx?: WxGlobalLike }).wx
 }
 
@@ -68,8 +65,8 @@ export function resolveWxGlobal(customWx?: WxGlobalLike): WxGlobalLike {
 }
 
 /**
- * 基于微信小程序官方异步安全随机 API (`wx.getRandomValues`) 构建标准 RandomBytesSource。
- * 若运行环境不支持 `wx.getRandomValues`，显式抛出 `CRYPTO_UNAVAILABLE`，绝不静默降级。
+ * 基于微信小程序 `wx.getRandomValues` 构建跨 Realm 安全的 RandomBytesSource。
+ * 使用 Object.prototype.toString / ArrayBuffer.isView 检测跨上下文二进制，绝不使用 instanceof ArrayBuffer。
  */
 export function createWxRandomSource(customWx?: WxGlobalLike): RandomBytesSource {
   const wxRuntime = getWxRuntime(customWx)
@@ -77,42 +74,53 @@ export function createWxRandomSource(customWx?: WxGlobalLike): RandomBytesSource
   if (typeof getRandomValues !== 'function') {
     throw new NatsUniError(
       'CRYPTO_UNAVAILABLE',
-      'wx.getRandomValues is unavailable. Please upgrade WeChat Mini Program base library (>= 2.15.0 / recommended >= 3.0.0).'
+      'wx.getRandomValues is unavailable. Please upgrade WeChat Mini Program base library (>= 2.15.0).'
     )
   }
 
   return (length: number) =>
-    new Promise<ArrayBuffer>((resolve, reject) => {
+    new Promise<Uint8Array>((resolve, reject) => {
+      let settled = false
+      const settleOk = (raw: unknown) => {
+        if (settled) return
+        try {
+          const bytes = toUint8Array(raw)
+          settled = true
+          resolve(bytes)
+        } catch (err) {
+          settled = true
+          reject(
+            new NatsUniError('CRYPTO_UNAVAILABLE', 'wx.getRandomValues returned invalid randomValues.', {
+              cause: err,
+            })
+          )
+        }
+      }
+      const settleFail = (err: unknown) => {
+        if (settled) return
+        settled = true
+        const detail = (err as { errMsg?: string })?.errMsg || String(err)
+        reject(new NatsUniError('CRYPTO_UNAVAILABLE', `wx.getRandomValues failed: ${detail}`, { cause: err }))
+      }
+
       try {
         const maybePromise = getRandomValues.call(wxRuntime, {
           length,
-          success: (res) => {
-            if (res?.randomValues instanceof ArrayBuffer) {
-              resolve(res.randomValues)
-            } else {
-              reject(new NatsUniError('CRYPTO_UNAVAILABLE', 'wx.getRandomValues returned invalid randomValues.'))
-            }
-          },
-          fail: (err) => {
-            const detail = (err as { errMsg?: string })?.errMsg || String(err)
-            reject(new NatsUniError('CRYPTO_UNAVAILABLE', `wx.getRandomValues failed: ${detail}`, { cause: err }))
-          },
+          success: (res) => settleOk(res?.randomValues),
+          fail: settleFail,
         })
         if (maybePromise && typeof (maybePromise as Promise<unknown>).then === 'function') {
-          void (maybePromise as Promise<{ randomValues?: ArrayBuffer }>).then(
+          void (maybePromise as Promise<{ randomValues?: unknown }>).then(
             (res) => {
-              if (res?.randomValues instanceof ArrayBuffer) {
-                resolve(res.randomValues)
+              if (res && res.randomValues !== undefined) {
+                settleOk(res.randomValues)
               }
             },
-            (err) => {
-              const detail = (err as { errMsg?: string })?.errMsg || String(err)
-              reject(new NatsUniError('CRYPTO_UNAVAILABLE', `wx.getRandomValues failed: ${detail}`, { cause: err }))
-            }
+            settleFail
           )
         }
       } catch (err) {
-        reject(new NatsUniError('CRYPTO_UNAVAILABLE', 'wx.getRandomValues threw synchronously.', { cause: err }))
+        settleFail(err)
       }
     })
 }
@@ -146,7 +154,12 @@ export function createWxSocketAdapter(customWx?: WxGlobalLike): SocketAdapter {
             task.send({
               data,
               success: () => resolve(),
-              fail: (err) => reject(err instanceof Error ? err : new Error(String((err as { errMsg?: string })?.errMsg || err))),
+              fail: (err) =>
+                reject(
+                  err instanceof Error
+                    ? err
+                    : new Error(String((err as { errMsg?: string })?.errMsg || err))
+                ),
             })
           })
         },

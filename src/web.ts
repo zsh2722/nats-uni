@@ -1,16 +1,19 @@
-import { wsconnect, type ConnectionOptions, type NatsConnection, type WsConnectionOptions } from '@nats-io/nats-core'
-import { assertStandardRuntime } from './core/runtime-crypto'
+import { createWebSocketAdapter, type WebSocketConstructor } from './adapters/web'
+import { connectWithAdapter } from './core/connection'
+import type { NatsConnection, UniNatsConnectionOptions } from './core/types'
 
-export * from '@nats-io/nats-core'
-export { NatsUniError, type NatsUniErrorCode } from './core/types'
-export { createWebSocketAdapter, type WebSocketConstructor } from './adapters/web'
+export * from './exports'
+export { createWebSocketAdapter, getWebSocketConstructor, type WebSocketConstructor } from './adapters/web'
 
 /**
- * H5 / Web 端标准入口：直通 @nats-io/nats-core 原生 `wsconnect`，零额外传输层开销。
+ * H5 / Web / Node 22+ 标准连接入口。
  */
-export async function connect(
-  opts: ConnectionOptions | WsConnectionOptions = {}
+export function connect(
+  opts: UniNatsConnectionOptions = {},
+  customWebSocket?: WebSocketConstructor
 ): Promise<NatsConnection> {
-  assertStandardRuntime()
-  return wsconnect(opts)
+  const adapter = opts.adapter ?? createWebSocketAdapter(customWebSocket)
+  return connectWithAdapter(adapter, opts)
 }
+
+export const wsconnect = connect

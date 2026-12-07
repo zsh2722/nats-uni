@@ -2,7 +2,6 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'tsup'
-import { createMiniAppEsbuildPlugins } from './esbuild-miniapp-plugins.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
@@ -15,7 +14,6 @@ const jsSdkDir = path.join(pluginDir, 'js_sdk')
 fs.rmSync(pluginDir, { recursive: true, force: true })
 fs.mkdirSync(jsSdkDir, { recursive: true })
 
-// 将核心依赖内联进独立 JS SDK 产物，确保 DCloud HBuilderX 插件开箱即用无需单独 npm install
 await build({
   config: false,
   entry: {
@@ -30,17 +28,7 @@ await build({
   clean: true,
   treeshake: true,
   splitting: false,
-  target: 'es2022',
-  platform: 'browser',
-  noExternal: [/.*/],
-  esbuildPlugins: createMiniAppEsbuildPlugins(),
-  esbuildOptions(options) {
-    options.mainFields = ['module', 'main']
-    options.inject = [
-      ...(options.inject ?? []),
-      path.join(rootDir, 'scripts/miniapp-runtime-inject.ts'),
-    ]
-  },
+  target: 'es2018',
   outExtension() {
     return { js: '.js' }
   },
@@ -48,10 +36,9 @@ await build({
 
 const uniModulePkg = {
   id: pluginId,
-  displayName: 'nats-uni (标准 NATS 跨端 SDK)',
+  displayName: 'nats-uni (零依赖标准 NATS 跨端 SDK)',
   version: rootPkg.version,
-  description:
-    '基于官方 @nats-io/nats-core 构建的标准 NATS 客户端，兼容 H5、uni-app 与微信小程序。',
+  description: '零外部依赖、严格遵循官方 NATS 协议的跨端客户端，原生兼容 H5、uni-app 与微信小程序。',
   keywords: ['nats', 'nats-uni', 'websocket', 'uni-app', '微信小程序', 'h5'],
   repository: 'https://github.com/zsh2722/nats-uni',
   engines: {
@@ -84,7 +71,7 @@ const uniModulePkg = {
       },
       client: {
         Vue: {
-          vue2: 'u',
+          vue2: 'y',
           vue3: 'y',
         },
         App: {
@@ -115,7 +102,7 @@ fs.writeFileSync(
 
 const readmeContent = `# ${pluginId}
 
-基于官方 \`@nats-io/nats-core\` 构建的标准 NATS 跨端 SDK（\`nats-uni\` 的 DCloud \`uni_modules\` 发布包），兼容 H5、uni-app 与微信小程序。
+零外部依赖、严格遵循官方 NATS 协议的跨端 SDK（\`nats-uni\` 的 DCloud \`uni_modules\` 发布包），兼容 H5、uni-app 与微信小程序。
 
 ## 快速开始
 
@@ -143,18 +130,17 @@ nc.publish('demo.hello', 'hello nats-uni')
 ## 环境要求
 
 - NATS 服务端需启用 \`websocket\` 监听（\`wss://\`，微信小程序需配置 socket 合法域名）。
-- 微信小程序基础库建议 \`>= 3.0.0\`（原生提供 \`TextEncoder\`、\`TextDecoder\`、\`URL\`）。
 
-更多文档与开源仓库：https://github.com/zsh2722/nats-uni
+开源仓库：https://github.com/zsh2722/nats-uni
 `
 
 fs.writeFileSync(path.join(pluginDir, 'readme.md'), readmeContent, 'utf8')
 
 const changelogContent = `## ${rootPkg.version}（2026-12-07）
 
-- 首次发布：基于 \`@nats-io/nats-core\` v3 实现标准 \`SocketAdapterTransport\`。
-- 支持 H5（\`web\`）、uni-app（\`uni\`）、微信小程序（\`wx\`）与自动路由入口。
-- 微信小程序接入 \`wx.getRandomValues\` 安全熵池以兼容 W3C \`crypto.getRandomValues\`。
+- 全新零依赖自研 NATS Core 协议实现，产物体积精简至 ~25KB，彻底消除第三方库对小程序沙箱的不兼容依赖。
+- 全面支持跨 Realm 二进制帧检测，兼容微信 \`WAServiceMainContext\` 与 \`WASubContext\` 隔离上下文。
+- 支持 \`connect\`、\`subscribe\`、\`publish\`、\`request\`、\`headers\`、\`flush\`、\`drain\`、心跳保活与断线重连。
 `
 
 fs.writeFileSync(path.join(pluginDir, 'changelog.md'), changelogContent, 'utf8')
