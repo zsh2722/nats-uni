@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { ensureStandardUrl, MiniAppURL } from '../src/core/runtime-url'
+import { describe, expect, it, vi } from 'vitest'
+import { MiniAppAbortController, MiniAppURL } from '../src/core/runtime-shims'
 import { NatsUniError } from '../src/core/types'
 import { normalizeWsUrl } from '../src/core/url'
 
@@ -39,7 +39,7 @@ describe('normalizeWsUrl', () => {
   })
 })
 
-describe('MiniAppURL & ensureStandardUrl', () => {
+describe('MiniAppURL & MiniAppAbortController', () => {
   it('完整解析标准 URL 并支持默认端口省略与 port setter 联动', () => {
     const u1 = new MiniAppURL('https://soslink.ktvsky.com:7222/ws?token=abc#hash')
     expect(u1.protocol).toBe('https:')
@@ -67,17 +67,25 @@ describe('MiniAppURL & ensureStandardUrl', () => {
     expect(ipv6.host).toBe('[::1]:8443')
   })
 
-  it('非法格式抛出 TypeError，且原生 URL 存在时不覆盖', () => {
+  it('非法格式抛出 TypeError', () => {
     expect(() => new MiniAppURL('http://[::1')).toThrow(TypeError)
     expect(() => new MiniAppURL('')).toThrow(TypeError)
+  })
 
-    const nativeCtor = URL
-    const fakeWithNative = { URL: nativeCtor } as unknown as typeof globalThis
-    ensureStandardUrl(fakeWithNative)
-    expect((fakeWithNative as { URL: unknown }).URL).toBe(nativeCtor)
+  it('MiniAppAbortController 支持 once 监听与 abort 幂等触发', () => {
+    const ac = new MiniAppAbortController()
+    const onceHandler = vi.fn()
+    const onAbortHandler = vi.fn()
+    ac.signal.addEventListener('abort', onceHandler, { once: true })
+    ac.signal.onabort = onAbortHandler
 
-    const fakeWithoutUrl = {} as unknown as typeof globalThis
-    ensureStandardUrl(fakeWithoutUrl)
-    expect((fakeWithoutUrl as { URL: unknown }).URL).toBe(MiniAppURL)
+    expect(ac.signal.aborted).toBe(false)
+    ac.abort('cancelled')
+    ac.abort('ignored-second')
+
+    expect(ac.signal.aborted).toBe(true)
+    expect(ac.signal.reason).toBe('cancelled')
+    expect(onceHandler).toHaveBeenCalledTimes(1)
+    expect(onAbortHandler).toHaveBeenCalledTimes(1)
   })
 })

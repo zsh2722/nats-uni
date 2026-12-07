@@ -1,4 +1,3 @@
-import { ensureStandardUrl } from './runtime-url'
 import { NatsUniError, type RandomBytesSource } from './types'
 
 export interface CryptoEntropyOptions {
@@ -40,16 +39,13 @@ function toUint8Array(raw: ArrayBuffer | Uint8Array): Uint8Array {
 }
 
 /**
- * 校验当前运行时是否具备必要的 Web 标准接口（TextEncoder / TextDecoder / URL）。
- * 若运行环境缺少全局 `URL`（如微信小程序），先注入标准 `MiniAppURL`；仍缺失关键能力时直接抛出明确错误。
+ * 校验当前运行时是否具备必要的 Web 标准接口（TextEncoder / TextDecoder）。
+ * URL / AbortController / queueMicrotask 在构建期通过标准注入层按环境自动提供，不污染全局。
  */
 export function assertStandardRuntime(): void {
-  ensureStandardUrl()
-
   const missing: string[] = []
   if (typeof TextEncoder !== 'function') missing.push('TextEncoder')
   if (typeof TextDecoder !== 'function') missing.push('TextDecoder')
-  if (typeof URL !== 'function') missing.push('URL')
 
   if (missing.length > 0) {
     throw new NatsUniError(

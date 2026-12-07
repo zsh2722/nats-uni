@@ -1,5 +1,10 @@
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'tsup'
 import { createMiniAppEsbuildPlugins } from './scripts/esbuild-miniapp-plugins.mjs'
+
+const rootDir = path.dirname(fileURLToPath(import.meta.url))
+const miniappRuntimeInject = path.join(rootDir, 'scripts/miniapp-runtime-inject.ts')
 
 export default defineConfig({
   entry: {
@@ -13,7 +18,7 @@ export default defineConfig({
   sourcemap: true,
   clean: true,
   treeshake: true,
-  splitting: true,
+  splitting: false,
   target: 'es2022',
   platform: 'browser',
   // 内联打包核心协议依赖并折叠微信小程序 Babel ES5 不兼容的 BigInt 幂运算常量，确保零配置开箱即用
@@ -21,6 +26,7 @@ export default defineConfig({
   esbuildPlugins: createMiniAppEsbuildPlugins(),
   esbuildOptions(options) {
     options.mainFields = ['module', 'main']
+    options.inject = [...(options.inject ?? []), miniappRuntimeInject]
   },
   outExtension({ format }) {
     return {

@@ -1,22 +1,13 @@
-import { ensureStandardUrl } from './runtime-url'
+import { StandardURL } from './runtime-shims'
 import { NatsUniError } from './types'
 
 const SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//
 
 /**
  * 规范化 NATS WebSocket 服务端地址，对齐 @nats-io/nats-core 的 wsUrlParseFn 行为。
- * 若环境未提供全局 `URL`，自动注入标准 WHATWG `MiniAppURL` 后进行解析。
+ * 统一使用标准 URL 提供层（H5 走原生 URL，小程序走编译期注入的 MiniAppURL），不修改全局对象。
  */
 export function normalizeWsUrl(rawUrl: string, encrypted?: boolean, bareTls = true): string {
-  ensureStandardUrl()
-
-  if (typeof URL !== 'function') {
-    throw new NatsUniError(
-      'UNSUPPORTED_RUNTIME',
-      'Global URL constructor is unavailable in this runtime. Please upgrade your Mini Program base library (>= 3.0.0).'
-    )
-  }
-
   let input = rawUrl.trim()
   if (!input) {
     throw new NatsUniError('INVALID_URL', 'NATS server URL must be a non-empty string.')
@@ -32,7 +23,7 @@ export function normalizeWsUrl(rawUrl: string, encrypted?: boolean, bareTls = tr
 
   let parsed: URL
   try {
-    parsed = new URL(input)
+    parsed = new StandardURL(input)
   } catch (err) {
     throw new NatsUniError('INVALID_URL', `Invalid NATS WebSocket URL: "${rawUrl}"`, { cause: err })
   }
@@ -53,7 +44,7 @@ export function normalizeWsUrl(rawUrl: string, encrypted?: boolean, bareTls = tr
     const afterScheme = SCHEME_RE.exec(input)
     const rest = afterScheme ? input.slice(afterScheme[0].length) : input
     try {
-      parsed = new URL(`${secure ? 'https' : 'http'}://${rest}`)
+      parsed = new StandardURL(`${secure ? 'https' : 'http'}://${rest}`)
     } catch (err) {
       throw new NatsUniError('INVALID_URL', `Invalid NATS WebSocket URL: "${rawUrl}"`, { cause: err })
     }

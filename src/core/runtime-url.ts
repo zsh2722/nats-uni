@@ -106,15 +106,3 @@ export class MiniAppURL {
     return this.href
   }
 }
-
-/**
- * 若运行环境缺少全局 `URL` 构造器（如微信小程序），挂载标准 WHATWG `MiniAppURL`；
- * 若已原生存在（如 H5 / Node），零侵入直接返回。
- */
-export function ensureStandardUrl(target: typeof globalThis = globalThis): void {
-  const holder = target as { URL?: unknown }
-  if (typeof holder.URL === 'function') {
-    return
-  }
-  holder.URL = MiniAppURL
-}

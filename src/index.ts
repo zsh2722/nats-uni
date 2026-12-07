@@ -30,7 +30,7 @@ export {
 export { connectWithAdapter } from './core/connect'
 export { normalizeWsUrl } from './core/url'
 export { assertStandardRuntime, hasNativeGetRandomValues, prepareCryptoEntropy } from './core/runtime-crypto'
-export { ensureStandardUrl, MiniAppURL } from './core/runtime-url'
+export { MiniAppAbortController, MiniAppURL } from './core/runtime-shims'
 export { SocketAdapterTransport } from './core/transport'
 export { createWebSocketAdapter, type WebSocketConstructor } from './adapters/web'
 export { createUniSocketAdapter, getUniRuntime, type UniGlobalLike, type UniSocketTask } from './adapters/uni'

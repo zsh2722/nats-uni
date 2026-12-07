@@ -36,6 +36,10 @@ await build({
   esbuildPlugins: createMiniAppEsbuildPlugins(),
   esbuildOptions(options) {
     options.mainFields = ['module', 'main']
+    options.inject = [
+      ...(options.inject ?? []),
+      path.join(rootDir, 'scripts/miniapp-runtime-inject.ts'),
+    ]
   },
   outExtension() {
     return { js: '.js' }
