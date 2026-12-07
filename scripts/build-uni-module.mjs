@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'tsup'
+import { createMiniAppEsbuildPlugins } from './esbuild-miniapp-plugins.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
@@ -31,31 +32,11 @@ await build({
   splitting: false,
   target: 'es2022',
   platform: 'browser',
-  mainFields: ['module', 'main'],
   noExternal: [/.*/],
-  esbuildPlugins: [
-    {
-      name: 'uni-module-node-crypto-bridge',
-      setup(pluginBuild) {
-        pluginBuild.onResolve({ filter: /^crypto$/ }, () => ({
-          path: 'crypto',
-          namespace: 'uni-crypto-bridge',
-        }))
-        pluginBuild.onLoad({ filter: /.*/, namespace: 'uni-crypto-bridge' }, () => ({
-          contents: `export function randomBytes(n) {
-            if (!globalThis.crypto || typeof globalThis.crypto.getRandomValues !== 'function') {
-              throw new Error('crypto.getRandomValues is unavailable in this runtime.');
-            }
-            const buf = new Uint8Array(n);
-            globalThis.crypto.getRandomValues(buf);
-            return buf;
-          }
-          export default { randomBytes };`,
-          loader: 'js',
-        }))
-      },
-    },
-  ],
+  esbuildPlugins: createMiniAppEsbuildPlugins(),
+  esbuildOptions(options) {
+    options.mainFields = ['module', 'main']
+  },
   outExtension() {
     return { js: '.js' }
   },
@@ -68,12 +49,13 @@ const uniModulePkg = {
   description:
     '基于官方 @nats-io/nats-core 构建的标准 NATS 客户端，兼容 H5、uni-app 与微信小程序。',
   keywords: ['nats', 'nats-uni', 'websocket', 'uni-app', '微信小程序', 'h5'],
-  repository: rootPkg.repository.url,
+  repository: 'https://github.com/zsh2722/nats-uni',
   engines: {
     HBuilderX: '^4.0.0',
   },
   dcloudext: {
-    type: 'component-vue',
+    type: 'sdk-js',
+    category: ['JS SDK', '通用SDK'],
     sale: {
       regular: { price: '0.00' },
       sourcecode: { price: '0.00' },
