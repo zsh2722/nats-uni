@@ -1,6 +1,6 @@
 import type { NatsConnection } from '@nats-io/nats-core'
 import { createUniSocketAdapter, type UniGlobalLike } from './adapters/uni'
-import { createWxRandomSource, type WxGlobalLike } from './adapters/wx'
+import { createWxRandomSource, getWxRuntime } from './adapters/wx'
 import { connectWithAdapter } from './core/connect'
 import { hasNativeGetRandomValues, prepareCryptoEntropy } from './core/runtime-crypto'
 import type { UniNatsConnectionOptions } from './core/types'
@@ -19,7 +19,7 @@ export {
   type SocketTaskLike,
   type UniNatsConnectionOptions,
 } from './core/types'
-export { createUniSocketAdapter, type UniGlobalLike, type UniSocketTask } from './adapters/uni'
+export { createUniSocketAdapter, getUniRuntime, type UniGlobalLike, type UniSocketTask } from './adapters/uni'
 export { connectWithAdapter } from './core/connect'
 export { normalizeWsUrl } from './core/url'
 
@@ -32,7 +32,7 @@ export async function connect(
   customUni?: UniGlobalLike
 ): Promise<NatsConnection> {
   if (!hasNativeGetRandomValues()) {
-    const wxObj = (globalThis as { wx?: WxGlobalLike }).wx
+    const wxObj = getWxRuntime()
     if (wxObj && typeof wxObj.getRandomValues === 'function') {
       await prepareCryptoEntropy(createWxRandomSource(wxObj), {
         poolSize: opts.cryptoPoolSize,

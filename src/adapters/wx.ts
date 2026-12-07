@@ -41,8 +41,23 @@ export interface WxGlobalLike {
   }): Promise<{ randomValues: ArrayBuffer }> | void
 }
 
+declare const wx: WxGlobalLike | undefined
+
+/**
+ * 读取微信小程序运行时全局对象：优先读取自定义注入实例，其次读取词法全局 `wx`，最后回退 `globalThis.wx`。
+ */
+export function getWxRuntime(customWx?: WxGlobalLike): WxGlobalLike | undefined {
+  if (customWx) {
+    return customWx
+  }
+  if (typeof wx !== 'undefined' && wx) {
+    return wx
+  }
+  return (globalThis as { wx?: WxGlobalLike }).wx
+}
+
 export function resolveWxGlobal(customWx?: WxGlobalLike): WxGlobalLike {
-  const target = customWx ?? (globalThis as { wx?: WxGlobalLike }).wx
+  const target = getWxRuntime(customWx)
   if (!target || typeof target.connectSocket !== 'function') {
     throw new NatsUniError(
       'UNSUPPORTED_RUNTIME',
@@ -57,7 +72,7 @@ export function resolveWxGlobal(customWx?: WxGlobalLike): WxGlobalLike {
  * 若运行环境不支持 `wx.getRandomValues`，显式抛出 `CRYPTO_UNAVAILABLE`，绝不静默降级。
  */
 export function createWxRandomSource(customWx?: WxGlobalLike): RandomBytesSource {
-  const wxRuntime = customWx ?? (globalThis as { wx?: WxGlobalLike }).wx
+  const wxRuntime = getWxRuntime(customWx)
   const getRandomValues = wxRuntime?.getRandomValues
   if (typeof getRandomValues !== 'function') {
     throw new NatsUniError(

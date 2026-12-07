@@ -17,7 +17,11 @@ export type WebSocketConstructor = new (url: string, protocols?: string | string
 export function createWebSocketAdapter(
   WebSocketCtor?: WebSocketConstructor
 ): SocketAdapter {
-  const Ctor = WebSocketCtor ?? (globalThis as { WebSocket?: WebSocketConstructor }).WebSocket
+  const Ctor =
+    WebSocketCtor ??
+    (typeof WebSocket === 'function'
+      ? WebSocket
+      : (globalThis as { WebSocket?: WebSocketConstructor }).WebSocket)
   if (typeof Ctor !== 'function') {
     throw new NatsUniError(
       'UNSUPPORTED_RUNTIME',

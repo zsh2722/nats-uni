@@ -25,6 +25,7 @@ export {
 export {
   createWxRandomSource,
   createWxSocketAdapter,
+  getWxRuntime,
   type WxGlobalLike,
   type WxSocketTask,
 } from './adapters/wx'

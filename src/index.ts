@@ -1,6 +1,10 @@
 import { wsconnect, type NatsConnection } from '@nats-io/nats-core'
-import { createUniSocketAdapter, type UniGlobalLike } from './adapters/uni'
-import { createWxRandomSource, createWxSocketAdapter, type WxGlobalLike } from './adapters/wx'
+import { createUniSocketAdapter, getUniRuntime } from './adapters/uni'
+import {
+  createWxRandomSource,
+  createWxSocketAdapter,
+  getWxRuntime,
+} from './adapters/wx'
 import { connectWithAdapter } from './core/connect'
 import {
   assertStandardRuntime,
@@ -28,8 +32,8 @@ export { normalizeWsUrl } from './core/url'
 export { assertStandardRuntime, hasNativeGetRandomValues, prepareCryptoEntropy } from './core/runtime-crypto'
 export { SocketAdapterTransport } from './core/transport'
 export { createWebSocketAdapter, type WebSocketConstructor } from './adapters/web'
-export { createUniSocketAdapter, type UniGlobalLike, type UniSocketTask } from './adapters/uni'
-export { createWxRandomSource, createWxSocketAdapter, type WxGlobalLike, type WxSocketTask } from './adapters/wx'
+export { createUniSocketAdapter, getUniRuntime, type UniGlobalLike, type UniSocketTask } from './adapters/uni'
+export { createWxRandomSource, createWxSocketAdapter, getWxRuntime, type WxGlobalLike, type WxSocketTask } from './adapters/wx'
 
 /**
  * 统一跨平台连接入口：
@@ -46,31 +50,32 @@ export async function connect(opts: UniNatsConnectionOptions = {}): Promise<Nats
     return connectWithAdapter(opts.adapter, opts)
   }
 
-  const globalObj = globalThis as {
-    uni?: UniGlobalLike
-    wx?: WxGlobalLike
-    WebSocket?: unknown
-  }
+  const uniRuntime = getUniRuntime()
+  const wxRuntime = getWxRuntime()
 
-  if (globalObj.uni && typeof globalObj.uni.connectSocket === 'function') {
-    if (!hasNativeGetRandomValues() && globalObj.wx && typeof globalObj.wx.getRandomValues === 'function') {
-      await prepareCryptoEntropy(createWxRandomSource(globalObj.wx), {
+  if (uniRuntime && typeof uniRuntime.connectSocket === 'function') {
+    if (!hasNativeGetRandomValues() && wxRuntime && typeof wxRuntime.getRandomValues === 'function') {
+      await prepareCryptoEntropy(createWxRandomSource(wxRuntime), {
         poolSize: opts.cryptoPoolSize,
       })
     }
-    return connectWithAdapter(createUniSocketAdapter(globalObj.uni), opts)
+    return connectWithAdapter(createUniSocketAdapter(uniRuntime), opts)
   }
 
-  if (globalObj.wx && typeof globalObj.wx.connectSocket === 'function') {
+  if (wxRuntime && typeof wxRuntime.connectSocket === 'function') {
     if (!hasNativeGetRandomValues()) {
-      await prepareCryptoEntropy(createWxRandomSource(globalObj.wx), {
+      await prepareCryptoEntropy(createWxRandomSource(wxRuntime), {
         poolSize: opts.cryptoPoolSize,
       })
     }
-    return connectWithAdapter(createWxSocketAdapter(globalObj.wx), opts)
+    return connectWithAdapter(createWxSocketAdapter(wxRuntime), opts)
   }
 
-  if (typeof globalObj.WebSocket === 'function') {
+  const hasGlobalWebSocket =
+    typeof WebSocket === 'function' ||
+    typeof (globalThis as { WebSocket?: unknown }).WebSocket === 'function'
+
+  if (hasGlobalWebSocket) {
     const {
       adapter: _adapter,
       socketHeaders: _socketHeaders,

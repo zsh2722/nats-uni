@@ -36,8 +36,23 @@ export interface UniGlobalLike {
   }): UniSocketTask
 }
 
+declare const uni: UniGlobalLike | undefined
+
+/**
+ * 读取 uni-app 运行时全局对象：优先读取自定义注入实例，其次读取词法全局 `uni`，最后回退 `globalThis.uni`。
+ */
+export function getUniRuntime(customUni?: UniGlobalLike): UniGlobalLike | undefined {
+  if (customUni) {
+    return customUni
+  }
+  if (typeof uni !== 'undefined' && uni) {
+    return uni
+  }
+  return (globalThis as { uni?: UniGlobalLike }).uni
+}
+
 function resolveUniGlobal(customUni?: UniGlobalLike): UniGlobalLike {
-  const target = customUni ?? (globalThis as { uni?: UniGlobalLike }).uni
+  const target = getUniRuntime(customUni)
   if (!target || typeof target.connectSocket !== 'function') {
     throw new NatsUniError(
       'UNSUPPORTED_RUNTIME',

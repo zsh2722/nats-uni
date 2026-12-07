@@ -1,6 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createUniSocketAdapter, type UniGlobalLike, type UniSocketTask } from '../src/adapters/uni'
-import { createWxRandomSource, createWxSocketAdapter, type WxGlobalLike, type WxSocketTask } from '../src/adapters/wx'
+import {
+  createUniSocketAdapter,
+  getUniRuntime,
+  type UniGlobalLike,
+  type UniSocketTask,
+} from '../src/adapters/uni'
+import {
+  createWxRandomSource,
+  createWxSocketAdapter,
+  getWxRuntime,
+  type WxGlobalLike,
+  type WxSocketTask,
+} from '../src/adapters/wx'
 import { NatsUniError } from '../src/core/types'
 
 describe('platform adapters', () => {
@@ -89,5 +100,18 @@ describe('platform adapters', () => {
     }
 
     expect(() => createWxRandomSource(fakeWxNoRandom)).toThrowError(NatsUniError)
+  })
+
+  it('缺少 uni/wx 全局运行时或通过 getUniRuntime/getWxRuntime 检测不到时抛出 UNSUPPORTED_RUNTIME', () => {
+    expect(getUniRuntime()).toBeUndefined()
+    expect(getWxRuntime()).toBeUndefined()
+
+    const customUni = { connectSocket: vi.fn() } as unknown as UniGlobalLike
+    const customWx = { connectSocket: vi.fn() } as unknown as WxGlobalLike
+    expect(getUniRuntime(customUni)).toBe(customUni)
+    expect(getWxRuntime(customWx)).toBe(customWx)
+
+    expect(() => createUniSocketAdapter()).toThrowError(NatsUniError)
+    expect(() => createWxSocketAdapter()).toThrowError(NatsUniError)
   })
 })
