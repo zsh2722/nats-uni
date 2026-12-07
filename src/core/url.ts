@@ -1,12 +1,15 @@
+import { ensureStandardUrl } from './runtime-url'
 import { NatsUniError } from './types'
 
 const SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//
 
 /**
  * 规范化 NATS WebSocket 服务端地址，对齐 @nats-io/nats-core 的 wsUrlParseFn 行为。
- * 显式依赖运行时的标准 URL 构造器，不做静默正则降级。
+ * 若环境未提供全局 `URL`，自动注入标准 WHATWG `MiniAppURL` 后进行解析。
  */
 export function normalizeWsUrl(rawUrl: string, encrypted?: boolean, bareTls = true): string {
+  ensureStandardUrl()
+
   if (typeof URL !== 'function') {
     throw new NatsUniError(
       'UNSUPPORTED_RUNTIME',
