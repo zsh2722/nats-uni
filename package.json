@@ -1,0 +1,84 @@
+{
+  "name": "nats-uni",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Universal NATS client for H5, uni-app, and WeChat Mini Programs, built on @nats-io/nats-core.",
+  "license": "MIT",
+  "author": "zsh2722",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zsh2722/nats-uni.git"
+  },
+  "homepage": "https://github.com/zsh2722/nats-uni#readme",
+  "bugs": {
+    "url": "https://github.com/zsh2722/nats-uni/issues"
+  },
+  "keywords": [
+    "nats",
+    "nats-js",
+    "nats-core",
+    "uni-app",
+    "uniapp",
+    "wechat",
+    "miniprogram",
+    "mp-weixin",
+    "websocket",
+    "h5",
+    "typescript"
+  ],
+  "files": [
+    "dist",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs"
+    },
+    "./web": {
+      "types": "./dist/web.d.ts",
+      "import": "./dist/web.mjs",
+      "require": "./dist/web.cjs"
+    },
+    "./uni": {
+      "types": "./dist/uni.d.ts",
+      "import": "./dist/uni.mjs",
+      "require": "./dist/uni.cjs"
+    },
+    "./wx": {
+      "types": "./dist/wx.d.ts",
+      "import": "./dist/wx.mjs",
+      "require": "./dist/wx.cjs"
+    }
+  },
+  "scripts": {
+    "build": "npm run build:npm && npm run build:uni-module",
+    "build:npm": "tsup",
+    "build:uni-module": "node scripts/build-uni-module.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src scripts tests tsup.config.ts eslint.config.mjs --max-warnings 0",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepublishOnly": "npm run typecheck && npm run lint && npm test && npm run build"
+  },
+  "dependencies": {
+    "@nats-io/nats-core": "^3.0.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.0.0",
+    "@types/node": "^22.0.0",
+    "eslint": "^9.0.0",
+    "globals": "^15.0.0",
+    "tsup": "^8.3.0",
+    "typescript": "^5.7.0",
+    "typescript-eslint": "^8.0.0",
+    "vitest": "^3.0.0"
+  }
+}

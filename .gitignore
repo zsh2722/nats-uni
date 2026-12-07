@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+uni_modules/
+.DS_Store
+*.tgz
+*.log
+.eslintcache
