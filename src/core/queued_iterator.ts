@@ -76,6 +76,7 @@ export class QueuedIteratorImpl<T> implements QueuedIterator<T>, Dispatcher<T> {
           const item = yields[i]!
           if (typeof item === 'function') {
             this.pendingFiltered--
+            this.inflight--
             const fn = item as CallbackFn
             fn()
             if (this.err) {
@@ -89,7 +90,7 @@ export class QueuedIteratorImpl<T> implements QueuedIterator<T>, Dispatcher<T> {
           yield item
           this.time = this.profile ? Date.now() - start : 0
         }
-        if (this.done) {
+        if (this.done && this.yields.length === 0) {
           break
         } else if (this.yields.length === 0) {
           yields.length = 0
