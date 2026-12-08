@@ -31,13 +31,16 @@ describe('platform adapters & entry parity', () => {
   it('createUniSocketAdapter 正确传递 complete 回调与握手选项', async () => {
     const sent: ArrayBuffer[] = []
     let capturedOpts: Parameters<UniGlobalLike['connectSocket']>[0] | undefined
+    let capturedCloseFail: ((err: unknown) => void) | undefined
 
     const fakeTask: UniSocketTask = {
       send({ data, success }) {
         sent.push(data as ArrayBuffer)
         success?.()
       },
-      close() {},
+      close(opts) {
+        capturedCloseFail = opts?.fail
+      },
       onOpen() {},
       onMessage() {},
       onClose() {},
@@ -69,9 +72,11 @@ describe('platform adapters & entry parity', () => {
     const buf = new Uint8Array([1, 2, 3]).buffer
     await task.send(buf)
     expect(sent).toEqual([buf])
+    task.close(1000, 'bye')
+    expect(typeof capturedCloseFail).toBe('function')
   })
 
-  it('纯浏览器 H5 下即使存在 uni 全局也优先使用原生 WebSocket 适配器', async () => {
+  it('纯浏览器 H5 下即使存在 uni 全局也优先使用原生 WebSocket 适配器，微信浏览器存在 jweixin wx 对象时同样优先原生 WebSocket', async () => {
     const uniConnectSpy = vi.fn()
     const wsInstances: Array<{ url: string; binaryType: string }> = []
 
@@ -119,12 +124,14 @@ describe('platform adapters & entry parity', () => {
     const origDoc = g.document
     const origWs = g.WebSocket
     const origUni = g.uni
+    const origWx = g.wx
 
     try {
       g.window = g
       g.document = {}
       g.WebSocket = MockWebSocket
       g.uni = { connectSocket: uniConnectSpy }
+      g.wx = { config: vi.fn() }
 
       const nc = await indexConnect({ servers: 'wss://h5.example.com:8443' })
       expect(uniConnectSpy).not.toHaveBeenCalled()
@@ -136,6 +143,7 @@ describe('platform adapters & entry parity', () => {
       g.document = origDoc
       g.WebSocket = origWs
       g.uni = origUni
+      g.wx = origWx
     }
   })
 
@@ -148,9 +156,12 @@ describe('platform adapters & entry parity', () => {
 
     expect(foreignRandomAb instanceof ArrayBuffer).toBe(false)
 
+    let wxCloseFail: ((err: unknown) => void) | undefined
     const connectSocket = vi.fn((): WxSocketTask => ({
       send: ({ success }) => success?.(),
-      close: () => {},
+      close: (opts) => {
+        wxCloseFail = opts?.fail
+      },
       onOpen: () => {},
       onMessage: () => {},
       onClose: () => {},
@@ -166,8 +177,10 @@ describe('platform adapters & entry parity', () => {
 
     const wxAdapter = createWxSocketAdapter(fakeWx)
     expect(wxAdapter.name).toBe('wx')
-    wxAdapter.connect({ url: 'wss://nats.example.com:443/' })
+    const wxTask = wxAdapter.connect({ url: 'wss://nats.example.com:443/' })
     expect(connectSocket).toHaveBeenCalledTimes(1)
+    wxTask.close(1000, 'done')
+    expect(typeof wxCloseFail).toBe('function')
 
     const randomSource = createWxRandomSource(fakeWx)
     const out = await randomSource(16)
