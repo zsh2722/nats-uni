@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 修复
+
+- 修复 `request({ noMux: true })` 在 `nc.close()` 时 Promise 永久挂起的问题，以及 `requestMany({ noMux: true })` 对 `NATS/1.0 503 No Responders` 的判定与错误终止路径一致性。
+- 修复 `QueuedIteratorImpl` 消费内部回调后 `getPending()` 计数虚高及异步 `yield` 期间并发 `push + stop()` 丢弃尾部消息/事件的问题。
+- 修复 `ProtocolHandler.flush()` 与 `resetOutbound()` 在握手窗口期的 `PING`/`pongs` 配对错位问题，并保障连接关闭前已收批次帧（含 `-ERR` 认证错误）完整解析且不将断线缓冲排空到已关闭传输层。
+- 修复 `SubscriptionImpl.drain()` 未等待已启动的异步迭代器消费完队列、`resub()` 覆写 `max`、重连后 `sub.unsubscribe(max)` 未扣减旧连接已收条数以及重复发送 `UNSUB` 的问题。
+- 修复单节点 `INFO` 误派发空 `update` 事件、`maxReconnectAttempts: 0` 仍重试 1 次、已连接态认证过期误发 `staleConnection`、切节点成功后残留 `AuthorizationError` 以及已关闭连接调用 `status()` 挂起的问题。
+- 修复 `MsgHdrsImpl.toString()` 丢弃无 description 的状态码、`Parser` 兼容 Tab 分隔控制行并严格校验 `sid` 与字节长度、`credsAuthenticator` 单次调用动态回调以及 `NKeySigner.sign` 透传可选 `AbortSignal`。
+- 消除 `CRLF`/`PING_CMD`/`PONG_CMD` 模块顶层调用 `encodeUtf8` 导致的顶层 `new TextEncoder()` 实例化，补充 `TextEncoder`/`TextDecoder` 构造异常兜底降级；修复微信内置浏览器 H5 加载 `jweixin` 时的自动路由误判，并为 `uni`/`wx` 适配器的 `task.close()` 补充 `fail` 回调。
+
 ### 改进
 
 - 完善开源 SDK 工程规范：`package.json` 的 `exports` 区分 ESM（`.d.ts`）与 CJS（`.d.cts`）条件类型映射，补充 `engines`、`publishConfig` 与 `./package.json` 导出。
