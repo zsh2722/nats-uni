@@ -16,7 +16,7 @@ function isPureBrowserH5(
   uniRuntime: UniGlobalLike | undefined,
   wxRuntime: WxGlobalLike | undefined
 ): boolean {
-  if (wxRuntime) return false
+  if (wxRuntime && typeof wxRuntime.connectSocket === 'function') return false
   const g = getGlobalObject()
   if (g.plus !== undefined) return false
   return Boolean(
