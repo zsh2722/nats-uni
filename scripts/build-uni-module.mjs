@@ -104,11 +104,11 @@ const readmeContent = `# ${pluginId}
 
 面向 **H5 (Web)**、**uni-app** 与 **微信小程序** 的零外部运行时依赖标准 NATS Core SDK（\`nats-uni\` 的 DCloud \`uni_modules\` 发布包）。
 
-## 定位、设计依托与标准
+## 定位、库来源与编写规则
 
 - **定位**：为前端 H5、uni-app 与微信小程序提供与官方完全一致的 WebSocket NATS Core 客户端能力。
-- **设计依托与标准**：严格对标官方最新稳定版 \`@nats-io/nats-core@3.5.0\`（接口、类型、14 个官方错误类、12 种 \`Status\` 状态事件及内部状态机）与 NATS 官方 Client Protocol（\`protocol: 1\`）规范。
-- **核心原理**：零外部依赖纯 TypeScript 实现字节级增量协议解析、\`DataBuffer\` 合并与重连缓冲、会话隔离心跳、两阶段 \`drain()\`、独立扇出 \`status()\` 以及 \`NKeySigner\`/\`NKeySeedProvider\` 签名注入；底层消除 \`BigInt **\`、裸 \`URL\`/\`AbortController\`/\`queueMicrotask\`/\`globalThis\` 与跨 Realm \`instanceof ArrayBuffer\`，无需关闭微信 ES5 转译即可稳定运行。
+- **库来源与设计依托**：来源于对官方 \`nats-io/nats.js\`（\`@nats-io/nats-core@3.5.0\`，Apache-2.0）与 NATS 官方 Client Protocol（\`protocol: 1\`）的零外部运行时依赖独立重实现，完整对齐公开接口、类型、14 个官方错误类、12 种 \`Status\` 状态事件及内部状态机。
+- **核心原理与编写规则**：严格保持与上游一致的逻辑与命名；严禁外部运行时依赖、\`BigInt **\`、裸 \`URL\`/\`AbortController\`/\`queueMicrotask\`/\`globalThis\`、跨 Realm \`instanceof ArrayBuffer\` 及模块顶层 \`new TextEncoder()\`（固定协议常量使用静态 \`Uint8Array\`）；采用字节级增量解析、\`DataBuffer\` 合并与重连缓冲、会话隔离心跳、两阶段 \`drain()\`、独立扇出 \`status()\` 及 \`NKeySigner\`/\`NKeySeedProvider\` 签名注入，无需关闭微信 ES5 转译即可稳定运行。
 
 ## 快速开始
 
