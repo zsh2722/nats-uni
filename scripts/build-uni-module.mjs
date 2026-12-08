@@ -102,7 +102,13 @@ fs.writeFileSync(
 
 const readmeContent = `# ${pluginId}
 
-零外部依赖、严格遵循官方 NATS 协议的跨端 SDK（\`nats-uni\` 的 DCloud \`uni_modules\` 发布包），兼容 H5、uni-app 与微信小程序。
+面向 **H5 (Web)**、**uni-app** 与 **微信小程序** 的零外部运行时依赖标准 NATS Core SDK（\`nats-uni\` 的 DCloud \`uni_modules\` 发布包）。
+
+## 定位、设计依托与标准
+
+- **定位**：为前端 H5、uni-app 与微信小程序提供与官方完全一致的 WebSocket NATS Core 客户端能力。
+- **设计依托与标准**：严格对标官方最新稳定版 \`@nats-io/nats-core@3.5.0\`（接口、类型、14 个官方错误类、12 种 \`Status\` 状态事件及内部状态机）与 NATS 官方 Client Protocol（\`protocol: 1\`）规范。
+- **核心原理**：零外部依赖纯 TypeScript 实现字节级增量协议解析、\`DataBuffer\` 合并与重连缓冲、会话隔离心跳、两阶段 \`drain()\`、独立扇出 \`status()\` 以及 \`NKeySigner\`/\`NKeySeedProvider\` 签名注入；底层消除 \`BigInt **\`、裸 \`URL\`/\`AbortController\`/\`queueMicrotask\`/\`globalThis\` 与跨 Realm \`instanceof ArrayBuffer\`，无需关闭微信 ES5 转译即可稳定运行。
 
 ## 快速开始
 
@@ -127,20 +133,24 @@ const sub = nc.subscribe('demo.hello')
 nc.publish('demo.hello', 'hello nats-uni')
 \`\`\`
 
-## 环境要求
+## 环境与平台边界
 
 - NATS 服务端需启用 \`websocket\` 监听（\`wss://\`，微信小程序需配置 socket 合法域名）。
+- WebSocket 传输不支持客户端 \`tls\` 配置；不支持 \`uni-app x\` (UTS)。
 
 开源仓库：https://github.com/zsh2722/nats-uni
 `
 
 fs.writeFileSync(path.join(pluginDir, 'readme.md'), readmeContent, 'utf8')
 
-const changelogContent = `## ${rootPkg.version}（2026-12-07）
+const uniBundleBytes = fs.statSync(path.join(jsSdkDir, 'uni.js')).size
+const uniBundleKb = (uniBundleBytes / 1024).toFixed(1)
 
-- 全新零依赖自研 NATS Core 协议实现，产物体积精简至 ~25KB，彻底消除第三方库对小程序沙箱的不兼容依赖。
-- 全面支持跨 Realm 二进制帧检测，兼容微信 \`WAServiceMainContext\` 与 \`WASubContext\` 隔离上下文。
-- 支持 \`connect\`、\`subscribe\`、\`publish\`、\`request\`、\`headers\`、\`flush\`、\`drain\`、心跳保活与断线重连。
+const changelogContent = `## ${rootPkg.version}（2026-12-08）
+
+- 严格对标 \`@nats-io/nats-core@3.5.0\` 标准状态机与 API 重构，单入口产物 \`js_sdk/uni.js\` 约 ${uniBundleKb} KB，零外部运行时依赖。
+- 全面支持跨 Realm 二进制帧检测与隔离上下文安全原语，兼容微信 \`WAServiceMainContext\` 与 \`WASubContext\` 及 ES5 编译。
+- 支持 \`connect\`、\`wsconnect\`、\`subscribe\`、\`publish\`、\`request\`、\`requestMany\`、\`headers\`、\`flush\`、\`drain\`、\`status\` 多消费者扇出、零依赖自定义 NKey/JWT 签名注入、心跳保活与多节点断线重连。
 `
 
 fs.writeFileSync(path.join(pluginDir, 'changelog.md'), changelogContent, 'utf8')
