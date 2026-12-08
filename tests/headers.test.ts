@@ -1,22 +1,46 @@
 import { describe, expect, it } from 'vitest'
-import { decodeHeaders, encodeHeaders, headers } from '../src/core/headers'
+import { InvalidArgumentError } from '../src/core/errors'
+import {
+  canonicalMIMEHeaderKey,
+  decodeHeaders,
+  encodeHeaders,
+  headers,
+  MsgHdrsImpl,
+} from '../src/core/headers'
 import { Match } from '../src/core/types'
 
-describe('NATS/1.0 headers', () => {
-  it('支持大小写规范化读写、多值追加与编码解码往返', () => {
+describe('NATS/1.0 headers (对齐 @nats-io/nats-core 3.5.0)', () => {
+  it('默认采用 Match.Exact，并支持 CanonicalMIME / IgnoreCase 匹配与编码解码往返', () => {
     const h = headers()
     h.set('x-trace-id', 'trace-001')
-    h.append('x-tag', 'ktv')
-    h.append('X-Tag', 'vip')
+    expect(h.get('x-trace-id')).toBe('trace-001')
+    expect(h.get('X-Trace-Id')).toBe('')
+    expect(h.get('X-Trace-Id', Match.CanonicalMIME)).toBe('')
+    expect(h.get('X-Trace-Id', Match.IgnoreCase)).toBe('trace-001')
 
-    expect(h.get('X-Trace-Id')).toBe('trace-001')
+    h.set('x-norm', 'abc', Match.CanonicalMIME)
+    expect(h.get('X-Norm')).toBe('abc')
+
+    h.append('x-tag', 'ktv')
+    h.append('X-Tag', 'vip', Match.IgnoreCase)
     expect(h.values('x-tag', Match.IgnoreCase)).toEqual(['ktv', 'vip'])
     expect(h.last('x-tag')).toBe('vip')
 
     const raw = encodeHeaders(h)
-    const decoded = decodeHeaders(raw)
+    const decoded = decodeHeaders(raw) as MsgHdrsImpl
     expect(decoded.get('x-trace-id')).toBe('trace-001')
-    expect(decoded.values('X-Tag')).toEqual(['ktv', 'vip'])
+    expect(decoded.values('X-Tag', Match.IgnoreCase)).toEqual(['ktv', 'vip'])
+    expect(decoded.equals(h as MsgHdrsImpl)).toBe(true)
+  })
+
+  it('支持 toRecord / fromRecord / code 与 description 参数校验 / RFC822 非法键校验', () => {
+    expect(() => headers(0, 'desc')).toThrowError(InvalidArgumentError)
+    expect(() => headers(503, '')).toThrowError(InvalidArgumentError)
+    expect(() => canonicalMIMEHeaderKey('Bad:Header')).toThrowError(InvalidArgumentError)
+    expect(() => canonicalMIMEHeaderKey('Bad Header')).toThrowError(InvalidArgumentError)
+
+    const h = MsgHdrsImpl.fromRecord({ 'X-Room': ['101', '102'], 'X-User': 'alice' })
+    expect(h.toRecord()).toEqual({ 'X-Room': ['101', '102'], 'X-User': ['alice'] })
   })
 
   it('能正确解码 NATS 503 No Responders 状态头', () => {

@@ -5,6 +5,125 @@ export const Empty = new Uint8Array(0)
 const objToString = Object.prototype.toString
 
 /**
+ * 安全获取当前环境全局对象，兼容缺少 globalThis 的老旧 WebView / JSCore / 微信沙箱。
+ */
+export function getGlobalObject(): Record<string, unknown> {
+  if (typeof globalThis !== 'undefined') {
+    return globalThis as unknown as Record<string, unknown>
+  }
+  if (typeof self !== 'undefined') {
+    return self as unknown as Record<string, unknown>
+  }
+  if (typeof window !== 'undefined') {
+    return window as unknown as Record<string, unknown>
+  }
+  if (typeof global !== 'undefined') {
+    return global as unknown as Record<string, unknown>
+  }
+  return {}
+}
+
+/**
+ * 调度微任务，避免裸调用在部分微信小程序沙箱中被遮蔽为 undefined 的全局 queueMicrotask。
+ */
+export function scheduleMicrotask(fn: () => void): void {
+  void Promise.resolve().then(fn)
+}
+
+export interface AbortSignalLike {
+  readonly aborted: boolean
+  readonly reason?: unknown
+  addEventListener(
+    type: 'abort',
+    listener: () => void,
+    options?: { once?: boolean }
+  ): void
+  removeEventListener(type: 'abort', listener: () => void): void
+}
+
+export interface AbortControllerLike {
+  readonly signal: AbortSignalLike
+  abort(reason?: unknown): void
+}
+
+class MiniAbortSignal implements AbortSignalLike {
+  aborted = false
+  reason: unknown = undefined
+  private readonly listeners: Array<{ fn: () => void; once: boolean }> = []
+
+  addEventListener(
+    type: 'abort',
+    listener: () => void,
+    options?: { once?: boolean }
+  ): void {
+    if (type !== 'abort') return
+    if (this.aborted) {
+      listener()
+      return
+    }
+    this.listeners.push({ fn: listener, once: Boolean(options?.once) })
+  }
+
+  removeEventListener(type: 'abort', listener: () => void): void {
+    if (type !== 'abort') return
+    for (let i = this.listeners.length - 1; i >= 0; i--) {
+      if (this.listeners[i]!.fn === listener) {
+        this.listeners.splice(i, 1)
+      }
+    }
+  }
+
+  _dispatchAbort(reason?: unknown): void {
+    if (this.aborted) return
+    this.aborted = true
+    this.reason = reason
+    const snapshot = this.listeners.slice()
+    for (let i = this.listeners.length - 1; i >= 0; i--) {
+      if (this.listeners[i]!.once) {
+        this.listeners.splice(i, 1)
+      }
+    }
+    for (let i = 0; i < snapshot.length; i++) {
+      try {
+        snapshot[i]!.fn()
+      } catch {
+        // 忽略监听器内部异常
+      }
+    }
+  }
+}
+
+class MiniAbortController implements AbortControllerLike {
+  readonly signal = new MiniAbortSignal()
+
+  abort(reason?: unknown): void {
+    this.signal._dispatchAbort(reason)
+  }
+}
+
+/**
+ * 创建跨端兼容的 AbortController（免疫微信小程序沙箱遮蔽全局 AbortController）。
+ */
+export function createAbortController(): AbortControllerLike {
+  const g = getGlobalObject()
+  const Ctor = g.AbortController as (new () => AbortControllerLike) | undefined
+  if (typeof Ctor === 'function') {
+    return new Ctor()
+  }
+  return new MiniAbortController()
+}
+
+/**
+ * 安全获取 Symbol.asyncDispose（ES2018 等不支持显式资源管理的环境返回 undefined）。
+ */
+export function getAsyncDisposeSymbol(): symbol | undefined {
+  if (typeof Symbol === 'function' && 'asyncDispose' in Symbol) {
+    return (Symbol as unknown as { asyncDispose?: symbol }).asyncDispose
+  }
+  return undefined
+}
+
+/**
  * 跨 Realm 安全检测 ArrayBuffer（兼容微信小程序 WAServiceMainContext 与 WASubContext 跨上下文返回值）。
  */
 export function isArrayBuffer(value: unknown): value is ArrayBuffer {
@@ -16,9 +135,11 @@ export function isArrayBuffer(value: unknown): value is ArrayBuffer {
 /**
  * 跨 Realm 安全检测 Uint8Array。
  */
-export function isUint8ArrayLike(value: unknown): value is Uint8Array {
+export function isUint8Array(value: unknown): value is Uint8Array {
   return ArrayBuffer.isView(value) && objToString.call(value) === '[object Uint8Array]'
 }
+
+export const isUint8ArrayLike = isUint8Array
 
 let cachedEncoder: TextEncoder | null | undefined
 let cachedDecoder: TextDecoder | null | undefined
@@ -109,36 +230,43 @@ function decodeUtf8Fallback(bytes: Uint8Array): string {
 }
 
 /**
- * 懒初始化 UTF-8 编码，不在模块加载顶层调用 TextEncoder，避免低版本小程序加载白屏。
+ * 懒初始化 UTF-8 编码，不在模块加载顶层创建 TextEncoder 实列，确保兼容低版本小程序沙箱。
  */
 export function encodeUtf8(str: string): Uint8Array {
   if (str.length === 0) return Empty
   if (cachedEncoder === undefined) {
-    cachedEncoder = typeof TextEncoder === 'function' ? new TextEncoder() : null
+    const Ctor = (getGlobalObject().TextEncoder ??
+      (typeof TextEncoder === 'function' ? TextEncoder : undefined)) as
+      | (new () => TextEncoder)
+      | undefined
+    cachedEncoder = typeof Ctor === 'function' ? new Ctor() : null
   }
   return cachedEncoder ? cachedEncoder.encode(str) : encodeUtf8Fallback(str)
 }
 
 /**
- * 懒初始化 UTF-8 解码。
+ * 懒初始化 UTF-8 解码，含 RFC 3629 纯 JS 兜底。
  */
 export function decodeUtf8(bytes: Uint8Array): string {
   if (bytes.byteLength === 0) return ''
   if (cachedDecoder === undefined) {
-    cachedDecoder = typeof TextDecoder === 'function' ? new TextDecoder() : null
+    const Ctor = (getGlobalObject().TextDecoder ??
+      (typeof TextDecoder === 'function' ? TextDecoder : undefined)) as
+      | (new () => TextDecoder)
+      | undefined
+    cachedDecoder = typeof Ctor === 'function' ? new Ctor() : null
   }
   return cachedDecoder ? cachedDecoder.decode(bytes) : decodeUtf8Fallback(bytes)
 }
 
 /**
- * 跨 Realm 安全转换任意输入为本地当前 Realm 的 Uint8Array。
+ * 跨 Realm 安全转换输入为当前 Realm 的 Uint8Array。
  */
 export function toUint8Array(value: unknown): Uint8Array {
   if (typeof value === 'string') {
     return encodeUtf8(value)
   }
-  if (isUint8ArrayLike(value)) {
-    // 若是跨 Realm 的 Uint8Array，基于同一 buffer 构造本地 Uint8Array 视图
+  if (isUint8Array(value)) {
     return value.constructor === Uint8Array
       ? value
       : new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
@@ -183,6 +311,39 @@ export function concatBytes(...chunks: Uint8Array[]): Uint8Array {
     const c = chunks[i]!
     out.set(c, offset)
     offset += c.byteLength
+  }
+  return out
+}
+
+const BASE64URL_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+
+/**
+ * 纯 JS RFC 4648 URL-safe Base64 无填充编码（用于 NKey 签名值格式化，零 btoa/Buffer 依赖）。
+ */
+export function base64UrlEncode(bytes: Uint8Array): string {
+  let out = ''
+  const len = bytes.length
+  let i = 0
+  while (i < len) {
+    const b0 = bytes[i++]!
+    const hasB1 = i < len
+    const b1 = hasB1 ? bytes[i++]! : 0
+    const hasB2 = i < len
+    const b2 = hasB2 ? bytes[i++]! : 0
+
+    const c0 = b0 >> 2
+    const c1 = ((b0 & 0x03) << 4) | (b1 >> 4)
+    const c2 = ((b1 & 0x0f) << 2) | (b2 >> 6)
+    const c3 = b2 & 0x3f
+
+    out += BASE64URL_ALPHABET.charAt(c0)
+    out += BASE64URL_ALPHABET.charAt(c1)
+    if (hasB1) {
+      out += BASE64URL_ALPHABET.charAt(c2)
+    }
+    if (hasB2) {
+      out += BASE64URL_ALPHABET.charAt(c3)
+    }
   }
   return out
 }

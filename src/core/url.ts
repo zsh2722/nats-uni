@@ -1,4 +1,5 @@
-import { ConnectionError, NatsUniError } from './errors'
+import { InvalidArgumentError, NatsUniError } from './errors'
+import { DEFAULT_PORT } from './util'
 
 const SCHEME_RE = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//
 const AUTHORITY_RE =
@@ -11,12 +12,24 @@ export interface ParsedWsUrl {
   pathname: string
   search: string
   href: string
+  listen: string
   encrypted: boolean
+  username?: string
+  password?: string
+}
+
+function safeDecode(v: string | undefined): string | undefined {
+  if (v === undefined) return undefined
+  try {
+    return decodeURIComponent(v)
+  } catch {
+    return v
+  }
 }
 
 /**
- * 纯正则 RFC 3986 WebSocket URL 解析与规范化，完全不依赖全局 `URL` 构造器，
- * 天然免疫微信小程序沙箱 `URL` 遮蔽问题。
+ * 纯正则 RFC 3986 WebSocket URL 解析与规范化，完全不依赖全局 URL 构造器，
+ * 天然免疫微信小程序沙箱遮蔽问题。
  */
 export function parseWsUrl(rawUrl: string, encrypted?: boolean, bareTls = true): ParsedWsUrl {
   let input = String(rawUrl ?? '').trim()
@@ -49,7 +62,7 @@ export function parseWsUrl(rawUrl: string, encrypted?: boolean, bareTls = true):
     throw new NatsUniError('INVALID_URL', `Invalid NATS WebSocket URL: "${rawUrl}"`)
   }
 
-  const [, , , rawHost = '', rawPort = '', rest = ''] = authMatch
+  const [, rawUser, rawPass, rawHost = '', rawPort = '', rest = ''] = authMatch
 
   if (!rawHost) {
     throw new NatsUniError('INVALID_URL', `Invalid NATS WebSocket URL (missing host): "${rawUrl}"`)
@@ -69,7 +82,6 @@ export function parseWsUrl(rawUrl: string, encrypted?: boolean, bareTls = true):
     port = isEncrypted ? '443' : '80'
   }
 
-  // 提取 pathname 与 search（忽略 hash 片段）
   const hashIdx = rest.indexOf('#')
   const withoutHash = hashIdx >= 0 ? rest.slice(0, hashIdx) : rest
   const queryIdx = withoutHash.indexOf('?')
@@ -83,7 +95,8 @@ export function parseWsUrl(rawUrl: string, encrypted?: boolean, bareTls = true):
 
   const protocol: 'ws:' | 'wss:' = isEncrypted ? 'wss:' : 'ws:'
   const hostname = rawHost.toLowerCase()
-  const href = `${protocol}//${hostname}:${port}${pathname}${search}`
+  const listen = `${hostname}:${port}`
+  const href = `${protocol}//${listen}${pathname}${search}`
 
   return {
     protocol,
@@ -92,12 +105,108 @@ export function parseWsUrl(rawUrl: string, encrypted?: boolean, bareTls = true):
     pathname,
     search,
     href,
+    listen,
     encrypted: isEncrypted,
+    ...(rawUser !== undefined ? { username: safeDecode(rawUser) } : {}),
+    ...(rawPass !== undefined ? { password: safeDecode(rawPass) } : {}),
   }
+}
+
+export function wsUrlParseFn(u: string, encrypted?: boolean, bareTls = true): string {
+  return parseWsUrl(u, encrypted, bareTls).href
 }
 
 export function normalizeWsUrl(rawUrl: string, encrypted?: boolean, bareTls = true): string {
   return parseWsUrl(rawUrl, encrypted, bareTls).href
+}
+
+function isIPV4OrHostname(hp: string): boolean {
+  if (hp.indexOf('[') !== -1 || hp.indexOf('::') !== -1) {
+    return false
+  }
+  if (hp.indexOf('.') !== -1) {
+    return true
+  }
+  return hp.split(':').length <= 2
+}
+
+function isIPV6(hp: string): boolean {
+  return !isIPV4OrHostname(hp)
+}
+
+function filterIpv6MappedToIpv4(hp: string): string {
+  const prefix = '::FFFF:'
+  const idx = hp.toUpperCase().indexOf(prefix)
+  if (idx !== -1 && hp.indexOf('.') !== -1) {
+    let ip = hp.substring(idx + prefix.length)
+    ip = ip.replace('[', '')
+    return ip.replace(']', '')
+  }
+  return hp
+}
+
+/**
+ * 纯字符串实现官方 hostPort(u)，对齐 @nats-io/nats-core 3.5.0（零标准 URL 构造器依赖）。
+ */
+export function hostPort(u: string): { listen: string; hostname: string; port: number } {
+  let s = u.trim()
+  const schemeMatch = SCHEME_RE.exec(s)
+  if (schemeMatch) {
+    s = s.slice(schemeMatch[0].length)
+  }
+  // 去掉 userinfo@ 以及路径/查询/锚点
+  const sepIdx = s.search(/[/?#]/)
+  if (sepIdx !== -1) {
+    s = s.slice(0, sepIdx)
+  }
+  const atIdx = s.lastIndexOf('@')
+  if (atIdx !== -1) {
+    s = s.slice(atIdx + 1)
+  }
+
+  s = filterIpv6MappedToIpv4(s)
+  if (isIPV6(s) && s.indexOf('[') === -1) {
+    s = `[${s}]`
+  }
+
+  const ipv6 = isIPV6(s)
+  const op = ipv6 ? s.match(/(]:)(\d+)/) : s.match(/(:)(\d+)/)
+  const port = op && op.length === 3 && op[1] && op[2] ? parseInt(op[2], 10) : DEFAULT_PORT
+
+  let hostPart = s
+  if (op && op.index !== undefined) {
+    hostPart = ipv6 ? s.slice(0, op.index + 1) : s.slice(0, op.index)
+  }
+  const lowerHost = hostPart.toLowerCase()
+  const hostname =
+    lowerHost.startsWith('[') && lowerHost.endsWith(']')
+      ? lowerHost.slice(1, -1)
+      : lowerHost
+  const formattedHost = ipv6 && !lowerHost.startsWith('[') ? `[${hostname}]` : lowerHost
+  const listen = `${formattedHost}:${port}`
+
+  return { listen, hostname, port }
+}
+
+export function applyWssOnly(
+  servers: string | string[],
+  wssOnly: boolean | null | undefined,
+  urlParseFn: (u: string, encrypted?: boolean) => string = wsUrlParseFn
+): string[] {
+  const list = Array.isArray(servers) ? servers : [servers]
+  if (wssOnly !== true && wssOnly !== null) {
+    return list
+  }
+  return list.map((s) => {
+    const u = urlParseFn(s)
+    if (!u.startsWith(wssOnly ? 'wss://' : 'ws://')) {
+      throw InvalidArgumentError.format(
+        'wssOnly',
+        wssOnly ? `requires wss: "${s}" maps to "${u}"` : `is null, requires ws: "${s}" maps to "${u}"`
+      )
+    }
+    return s
+  })
 }
 
 export function validateWssOnly(
@@ -108,14 +217,5 @@ export function validateWssOnly(
   if (wssOnly !== true && wssOnly !== null) {
     return
   }
-  const list = Array.isArray(servers) ? servers : [servers]
-  for (const s of list) {
-    const parsed = parseWsUrl(s, undefined, bareTls)
-    if (wssOnly === true && !parsed.encrypted) {
-      throw new ConnectionError(`'wssOnly' requires wss: "${s}" resolved to "${parsed.href}"`)
-    }
-    if (wssOnly === null && parsed.encrypted) {
-      throw new ConnectionError(`'wssOnly' requires ws: "${s}" resolved to "${parsed.href}"`)
-    }
-  }
+  applyWssOnly(servers, wssOnly, (u, enc) => wsUrlParseFn(u, enc, bareTls))
 }

@@ -1,4 +1,4 @@
-import { isArrayBuffer } from './binary'
+import { getGlobalObject, isArrayBuffer } from './runtime'
 
 const DIGITS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
 const BASE = 62
@@ -21,43 +21,42 @@ const MAX_LO = 2462778368
 const entropyQueue: number[] = []
 const MAX_ENTROPY_BYTES = 512
 
-/**
- * 允许微信等异步硬件随机源（wx.getRandomValues）将安全字节预先注入 NUID 熵池。
- */
-export function feedEntropy(raw: ArrayBuffer | Uint8Array): void {
-  let bytes: Uint8Array
-  if (ArrayBuffer.isView(raw)) {
-    bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
-  } else if (isArrayBuffer(raw)) {
-    bytes = new Uint8Array(raw)
-  } else {
-    return
-  }
+let fallbackCounter = 1
+let hasCryptoEntropy = false
 
-  for (let i = 0; i < bytes.byteLength && entropyQueue.length < MAX_ENTROPY_BYTES; i++) {
-    entropyQueue.push(bytes[i]!)
-  }
+function hasNativeCrypto(): boolean {
+  const g = getGlobalObject() as { crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array } }
+  return Boolean(g.crypto && typeof g.crypto.getRandomValues === 'function')
 }
 
-let fallbackCounter = 1
+export function hasEnoughEntropy(minBytes = 64): boolean {
+  return hasNativeCrypto() || entropyQueue.length >= minBytes
+}
 
-function fillRandomBytes(dest: Uint8Array): void {
-  const g = globalThis as { crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array } }
+function fillRandomBytes(dest: Uint8Array): boolean {
+  const g = getGlobalObject() as { crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array } }
   if (g.crypto && typeof g.crypto.getRandomValues === 'function') {
     g.crypto.getRandomValues(dest)
-    return
+    return true
   }
 
+  let usedQueue = entropyQueue.length >= dest.length
   const now = Date.now()
   for (let i = 0; i < dest.length; i++) {
     if (entropyQueue.length > 0) {
       dest[i] = entropyQueue.shift()!
     } else {
+      usedQueue = false
       fallbackCounter = (fallbackCounter * 1664525 + 1013904223) >>> 0
-      const mixed = (Math.floor(Math.random() * 256) ^ ((now >>> (i * 3)) & 0xff) ^ (fallbackCounter >>> 16)) & 0xff
+      const mixed =
+        (Math.floor(Math.random() * 256) ^
+          ((now >>> (i * 3)) & 0xff) ^
+          (fallbackCounter >>> 16)) &
+        0xff
       dest[i] = mixed
     }
   }
+  return usedQueue
 }
 
 /**
@@ -70,6 +69,7 @@ export class Nuid {
   private seqLo = 0
   private inc = MIN_INC
   private inited = false
+  private strongPrefix = false
 
   private init(): void {
     this.inited = true
@@ -92,7 +92,7 @@ export class Nuid {
   }
 
   private setPre(): void {
-    fillRandomBytes(this.cbuf)
+    this.strongPrefix = fillRandomBytes(this.cbuf)
     for (let i = 0; i < PRE_LEN; i++) {
       this.buf[i] = DIGIT_CODES[this.cbuf[i]! % BASE]!
     }
@@ -137,10 +137,38 @@ export class Nuid {
   reset(): void {
     this.init()
   }
+
+  /**
+   * 当全局单例早期在无加密熵源下初始化时，注入密码学随机字节后自动刷新前缀。
+   */
+  _refreshIfWeak(): void {
+    if (this.inited && !this.strongPrefix) {
+      this.reset()
+    }
+  }
 }
 
 export const nuid = new Nuid()
 
-export function createInbox(prefix = '_INBOX'): string {
-  return `${prefix}.${nuid.next()}`
+/**
+ * 允许微信等异步硬件随机源（wx.getRandomValues）将安全字节预先注入 NUID 熵池。
+ */
+export function feedEntropy(raw: ArrayBuffer | Uint8Array): void {
+  let bytes: Uint8Array
+  if (ArrayBuffer.isView(raw)) {
+    bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength)
+  } else if (isArrayBuffer(raw)) {
+    bytes = new Uint8Array(raw)
+  } else {
+    return
+  }
+
+  for (let i = 0; i < bytes.byteLength && entropyQueue.length < MAX_ENTROPY_BYTES; i++) {
+    entropyQueue.push(bytes[i]!)
+  }
+
+  if (!hasCryptoEntropy && entropyQueue.length >= PRE_LEN) {
+    hasCryptoEntropy = true
+    nuid._refreshIfWeak()
+  }
 }
