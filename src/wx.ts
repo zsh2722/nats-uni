@@ -4,9 +4,9 @@ import {
   getWxRuntime,
   type WxGlobalLike,
 } from './adapters/wx'
-import { connectWithAdapter } from './core/connection'
-import { feedEntropy } from './core/nuid'
+import { feedEntropy, hasEnoughEntropy } from './core/nuid'
 import type { NatsConnection, UniNatsConnectionOptions } from './core/types'
+import { connectWithAdapter } from './core/ws_connect'
 
 export * from './exports'
 export {
@@ -18,7 +18,7 @@ export {
 } from './adapters/wx'
 
 /**
- * 显式使用 `wx.getRandomValues` 预热 NUID 安全熵池。
+ * 显式使用 wx.getRandomValues 预热 NUID 安全熵池。
  */
 export async function prepareWxCrypto(length = 64, customWx?: WxGlobalLike): Promise<void> {
   const bytes = await createWxRandomSource(customWx)(length)
@@ -33,14 +33,16 @@ export async function connect(
   customWx?: WxGlobalLike
 ): Promise<NatsConnection> {
   const wxRuntime = getWxRuntime(customWx)
-  if (wxRuntime && typeof wxRuntime.getRandomValues === 'function') {
+  if (wxRuntime && typeof wxRuntime.getRandomValues === 'function' && !hasEnoughEntropy(64)) {
     try {
       await prepareWxCrypto(64, wxRuntime)
     } catch {
-      // 不阻断基本连接建立
+      // 熵池预热失败不阻断基本连接建立
     }
   }
 
   const adapter = opts.adapter ?? createWxSocketAdapter(wxRuntime)
   return connectWithAdapter(adapter, opts)
 }
+
+export const wsconnect = connect

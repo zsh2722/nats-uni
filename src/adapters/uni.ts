@@ -1,4 +1,5 @@
 import { NatsUniError } from '../core/errors'
+import { getGlobalObject } from '../core/runtime'
 import type {
   SocketAdapter,
   SocketCloseEvent,
@@ -38,13 +39,21 @@ export interface UniGlobalLike {
 
 declare const uni: UniGlobalLike | undefined
 
+function toSocketSendError(err: unknown): Error {
+  if (err instanceof Error) return err
+  const detail = (err as { errMsg?: string; message?: string })?.errMsg ||
+    (err as { message?: string })?.message ||
+    String(err)
+  return new Error(detail)
+}
+
 /**
- * 读取 uni-app 运行时全局对象：优先读取自定义注入，其次读取词法全局 `uni`，最后回退 `globalThis.uni`。
+ * 读取 uni-app 运行时全局对象：优先读取自定义注入，其次读取词法全局 uni，最后安全回退全局对象。
  */
 export function getUniRuntime(customUni?: UniGlobalLike): UniGlobalLike | undefined {
   if (customUni) return customUni
   if (typeof uni !== 'undefined' && uni) return uni
-  return (globalThis as { uni?: UniGlobalLike }).uni
+  return getGlobalObject().uni as UniGlobalLike | undefined
 }
 
 function resolveUniGlobal(customUni?: UniGlobalLike): UniGlobalLike {
@@ -59,7 +68,7 @@ function resolveUniGlobal(customUni?: UniGlobalLike): UniGlobalLike {
 }
 
 /**
- * 创建 uni-app 跨端 Socket 适配器（兼容 H5 / 微信小程序 / App 的 `uni.connectSocket`）。
+ * 创建 uni-app 跨端 Socket 适配器（兼容 H5 / 微信小程序 / App 的 uni.connectSocket）。
  */
 export function createUniSocketAdapter(customUni?: UniGlobalLike): SocketAdapter {
   const uniRuntime = resolveUniGlobal(customUni)
@@ -89,12 +98,7 @@ export function createUniSocketAdapter(customUni?: UniGlobalLike): SocketAdapter
             task.send({
               data,
               success: () => resolve(),
-              fail: (err) =>
-                reject(
-                  err instanceof Error
-                    ? err
-                    : new Error(String((err as { errMsg?: string })?.errMsg || err))
-                ),
+              fail: (err) => reject(toSocketSendError(err)),
             })
           })
         },

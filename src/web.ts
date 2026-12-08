@@ -1,6 +1,6 @@
 import { createWebSocketAdapter, type WebSocketConstructor } from './adapters/web'
-import { connectWithAdapter } from './core/connection'
 import type { NatsConnection, UniNatsConnectionOptions } from './core/types'
+import { connectWithAdapter } from './core/ws_connect'
 
 export * from './exports'
 export { createWebSocketAdapter, getWebSocketConstructor, type WebSocketConstructor } from './adapters/web'

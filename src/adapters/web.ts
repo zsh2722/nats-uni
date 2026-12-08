@@ -1,4 +1,5 @@
 import { NatsUniError } from '../core/errors'
+import { getGlobalObject } from '../core/runtime'
 import type {
   SocketAdapter,
   SocketCloseEvent,
@@ -10,10 +11,12 @@ import type {
 
 export type WebSocketConstructor = new (url: string, protocols?: string | string[]) => WebSocket
 
-export function getWebSocketConstructor(customCtor?: WebSocketConstructor): WebSocketConstructor | undefined {
+export function getWebSocketConstructor(
+  customCtor?: WebSocketConstructor
+): WebSocketConstructor | undefined {
   if (customCtor) return customCtor
   if (typeof WebSocket === 'function') return WebSocket
-  return (globalThis as { WebSocket?: WebSocketConstructor }).WebSocket
+  return getGlobalObject().WebSocket as WebSocketConstructor | undefined
 }
 
 /**
@@ -30,7 +33,7 @@ export function createWebSocketAdapter(WebSocketCtor?: WebSocketConstructor): So
 
   return {
     name: 'web',
-    connect(options: SocketConnectOptions): SocketTaskLike {
+    connect(options: SocketConnectOptions): SocketTaskLike & { url?: string } {
       const ws =
         options.protocols && options.protocols.length > 0
           ? new Ctor(options.url, options.protocols)
@@ -61,6 +64,9 @@ export function createWebSocketAdapter(WebSocketCtor?: WebSocketConstructor): So
       }
 
       return {
+        get url() {
+          return ws.url
+        },
         send(data: ArrayBuffer) {
           ws.send(data)
         },

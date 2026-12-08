@@ -6,7 +6,9 @@ import vm from 'node:vm'
 import { describe, expect, it } from 'vitest'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const distCjsPath = path.resolve(__dirname, '../dist/index.cjs')
+const distDir = path.resolve(__dirname, '../dist')
+const distCjsPath = path.join(distDir, 'index.cjs')
+const uniModuleJsPath = path.resolve(__dirname, '../uni_modules/zsh-nats-uni/js_sdk/uni.js')
 
 function matchSubject(pattern: string, subject: string): boolean {
   if (pattern === subject) return true
@@ -21,29 +23,55 @@ function matchSubject(pattern: string, subject: string): boolean {
   return pParts.length === sParts.length
 }
 
+function assertBundleCompliance(code: string, label: string): void {
+  const withoutComments = code.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+  expect(withoutComments, `${label}: 禁止 BigInt()`).not.toMatch(/BigInt\s*\(/)
+  expect(withoutComments, `${label}: 禁止 BigInt 字面量`).not.toMatch(/\b\d+n\b/)
+  expect(withoutComments, `${label}: 禁止 ** 幂运算`).not.toMatch(/\*\*/)
+  expect(withoutComments, `${label}: 禁止 instanceof ArrayBuffer`).not.toMatch(/instanceof\s+ArrayBuffer/)
+  expect(withoutComments, `${label}: 禁止 instanceof Uint8Array`).not.toMatch(/instanceof\s+Uint8Array/)
+  expect(withoutComments, `${label}: 禁止裸 new URL(`).not.toMatch(/\bnew URL\s*\(/)
+  expect(withoutComments, `${label}: 禁止裸 new AbortController(`).not.toMatch(/\bnew AbortController\s*\(/)
+  expect(withoutComments, `${label}: 禁止裸 queueMicrotask(`).not.toMatch(/\bqueueMicrotask\s*\(/)
+  expect(withoutComments, `${label}: 禁止 Node crypto 模块`).not.toMatch(/require\(["']crypto["']\)/)
+
+  // 验证产物中所有 globalThis 访问均被 typeof globalThis 保护，不存在裸引用
+  const stripped = withoutComments
+    .replace(
+      /if\s*\(\s*typeof\s+globalThis\s*!==?\s*["']undefined["']\s*\)\s*\{\s*return\s+globalThis\s*;?\s*\}/g,
+      ''
+    )
+    .replace(/typeof\s+globalThis\s*!==?\s*["']undefined["']\s*\?\s*globalThis/g, '')
+  expect(stripped, `${label}: 存在未经 typeof 保护的裸 globalThis`).not.toMatch(/\bglobalThis\b/)
+}
+
 /**
  * 严格双 Realm 微信小程序沙箱测试：
  * - mainContext (模拟 WAServiceMainContext): 生成跨 Realm 的 ArrayBuffer（对 subContext 而言 instanceof ArrayBuffer === false）
- * - subContext (模拟 WASubContext): 全局缺少 URL/AbortController/queueMicrotask/WebSocket/crypto/window/document/process/Buffer/BigInt，
+ * - subContext (模拟 WASubContext): 缺少 URL/AbortController/queueMicrotask/WebSocket/crypto/window/document/process/Buffer/BigInt/globalThis，
  *   且包装函数形参也显式将上述符号全部遮蔽为 undefined；仅词法作用域提供 uni 和 wx。
  */
 describe('微信小程序双 Realm 严格沙箱产物级实测', () => {
-  it('dist/index.cjs 在双 Realm 跨上下文且遮蔽全局下完整跑通连接、中文 JSON、Headers、request 与 drain', async () => {
+  it('所有 dist 与 uni_modules 产物均满足微信小程序/ES5/老 WebView 静态合规红线', () => {
+    const entries = ['index.mjs', 'index.cjs', 'web.mjs', 'web.cjs', 'uni.mjs', 'uni.cjs', 'wx.mjs', 'wx.cjs']
+    for (const file of entries) {
+      const full = path.join(distDir, file)
+      if (!fs.existsSync(full)) {
+        throw new Error(`Missing build output at ${full}. Run "npm run build" before testing.`)
+      }
+      assertBundleCompliance(fs.readFileSync(full, 'utf8'), `dist/${file}`)
+    }
+    if (fs.existsSync(uniModuleJsPath)) {
+      assertBundleCompliance(fs.readFileSync(uniModuleJsPath, 'utf8'), 'uni_modules/uni.js')
+    }
+  })
+
+  it('dist/index.cjs 在双 Realm 跨上下文且遮蔽 globalThis 与 Web API 下完整跑通连接、中文 JSON、Headers、request 与 drain', async () => {
     if (!fs.existsSync(distCjsPath)) {
       throw new Error(`Missing build output at ${distCjsPath}. Run "npm run build" before testing.`)
     }
 
     const bundleCode = fs.readFileSync(distCjsPath, 'utf8')
-
-    // 静态守护断言：产物绝对不含以下微信小程序高危模式
-    expect(bundleCode).not.toMatch(/BigInt\s*\(/)
-    expect(bundleCode).not.toMatch(/\b\d+n\b/)
-    expect(bundleCode).not.toMatch(/\*\*/)
-    expect(bundleCode).not.toMatch(/instanceof\s+ArrayBuffer/)
-    expect(bundleCode).not.toMatch(/instanceof\s+Uint8Array/)
-    expect(bundleCode).not.toMatch(/\bnew URL\s*\(/)
-    expect(bundleCode).not.toMatch(/\bnew AbortController\s*\(/)
-    expect(bundleCode).not.toMatch(/require\(["']crypto["']\)/)
 
     // 独立创建 WAServiceMainContext Realm，用于制造真实跨 Realm 的 ArrayBuffer
     const mainRealm = vm.createContext({ Uint8Array })
@@ -70,7 +98,6 @@ describe('微信小程序双 Realm 严格沙箱产物级实测', () => {
         let onCloseCb: ((res: { code: number; reason: string }) => void) | undefined
 
         const emitServer = (text: string) => {
-          // 刻意返回来自另一个 Realm 的 ArrayBuffer！
           onMessageCb?.({ data: toForeignArrayBuffer(te.encode(text)) })
         }
 
@@ -159,7 +186,6 @@ describe('微信小程序双 Realm 严格沙箱产物级实测', () => {
         length: number
         success?: (res: { randomValues: ArrayBuffer }) => void
       }) {
-        // 刻意返回来自 WAServiceMainContext Realm 的跨上下文 ArrayBuffer！
         const foreignBuf = toForeignArrayBuffer(new Uint8Array(randomBytes(opts.length)))
         queueMicrotask(() => opts.success?.({ randomValues: foreignBuf }))
       },
@@ -211,11 +237,11 @@ describe('微信小程序双 Realm 严格沙箱产物级实测', () => {
       encodeURIComponent,
       decodeURIComponent,
     }
-    sandboxGlobal['globalThis'] = sandboxGlobal
 
     const mod = { exports: {} as Record<string, unknown> }
+    // 注意：通过形参将 globalThis 也显式遮蔽为 undefined！
     const wrapped = `
-      (function(module, exports, uni, wx, URL, AbortController, queueMicrotask, WebSocket, window, document, process, Buffer, BigInt) {
+      (function(module, exports, uni, wx, URL, AbortController, queueMicrotask, WebSocket, window, document, process, Buffer, BigInt, globalThis) {
         ${bundleCode}
       })
     `

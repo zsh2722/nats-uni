@@ -1,5 +1,15 @@
-export { Empty, decodeUtf8, encodeUtf8, isArrayBuffer, toExactArrayBuffer, toUint8Array } from './core/binary'
-export { connectWithAdapter, NatsConnectionImpl } from './core/connection'
+export {
+  credsAuthenticator,
+  isAsyncAuth,
+  jwtAuthenticator,
+  multiAuthenticator,
+  nkeyAuthenticator,
+  noAuthFn,
+  parseCreds,
+  tokenAuthenticator,
+  usernamePasswordAuthenticator,
+} from './core/authenticator'
+export { DataBuffer } from './core/databuffer'
 export {
   AuthorizationError,
   ClosedConnectionError,
@@ -8,39 +18,110 @@ export {
   InvalidArgumentError,
   InvalidOperationError,
   InvalidSubjectError,
-  NatsError,
   NatsUniError,
   NoRespondersError,
   PermissionViolationError,
   ProtocolError,
+  RequestError,
   TimeoutError,
+  UnhandledCallbackError,
+  UserAuthenticationExpiredError,
+  ensureError,
+  errors,
+  reportCallbackError,
   type NatsUniErrorCode,
 } from './core/errors'
-export { canonicalMIMEHeaderKey, decodeHeaders, encodeHeaders, headers, MsgHdrsImpl } from './core/headers'
-export { createInbox, feedEntropy, Nuid, nuid } from './core/nuid'
-export { normalizeWsUrl, parseWsUrl, validateWssOnly, type ParsedWsUrl } from './core/url'
+export {
+  canonicalMIMEHeaderKey,
+  decodeHeaders,
+  encodeHeaders,
+  headers,
+  MsgHdrsImpl,
+} from './core/headers'
+export { MsgImpl } from './core/msg'
+export { NatsConnectionImpl } from './core/nats'
+export { feedEntropy, hasEnoughEntropy, Nuid, nuid } from './core/nuid'
+export { buildAuthenticator, hasWsProtocol } from './core/options'
+export { Kind, Parser, type MsgArg, type ParserDispatcher, type ParserEvent } from './core/parser'
+export { ProtocolHandler, SubscriptionImpl, Subscriptions } from './core/protocol'
+export { QueuedIteratorImpl } from './core/queued_iterator'
+export {
+  Empty,
+  base64UrlEncode,
+  concatBytes,
+  createAbortController,
+  decodeUtf8,
+  encodeUtf8,
+  getGlobalObject,
+  isArrayBuffer,
+  isUint8Array,
+  isUint8ArrayLike,
+  scheduleMicrotask,
+  toExactArrayBuffer,
+  toUint8Array,
+  type AbortControllerLike,
+  type AbortSignalLike,
+} from './core/runtime'
+export { compare, Feature, Features, parseSemVer } from './core/semver'
+export { checkConnectUrls, ServerImpl, Servers } from './core/servers'
+export { SocketAdapterTransport, type Transport, type TransportFactory } from './core/transport'
 export {
   Match,
+  type Auth,
   type Authenticator,
+  type AuthenticatorPendingStatus,
+  type Backoff,
+  type CallbackFn,
+  type CallbackOptionalErrorFn,
   type ClientPingStatus,
   type CloseStatus,
   type ClusterUpdateStatus,
   type ConnectionOptions,
+  type Context,
+  type ContextPermission,
+  type ContextResponsePermission,
+  type ContextServer,
+  type ContextUser,
+  type DebugFn,
+  type Deferred,
+  type Delay,
   type DisconnectStatus,
+  type Dispatcher,
+  type DnsResolveFn,
+  type FirstConnectFn,
   type ForceReconnectStatus,
+  type JwtAuth,
   type LDMStatus,
   type Msg,
   type MsgCallback,
   type MsgHdrs,
+  type NKeyAuth,
+  type NKeySeedProvider,
+  type NKeySigner,
   type NatsConnection,
+  type NoAuth,
   type Payload,
   type PublishOptions,
+  type Publisher,
+  type QueuedIterator,
   type RandomBytesSource,
-  type ReconnectingStatus,
   type ReconnectStatus,
+  type ReconnectToServerHandler,
+  type ReconnectingStatus,
+  type Replier,
+  type Request,
+  type RequestInfo,
+  type RequestManyOptions,
   type RequestOptions,
+  type RequestStrategy,
+  type ReviverFn,
+  type SemVer,
+  type SentinelFn,
+  type Server,
   type ServerErrorStatus,
   type ServerInfo,
+  type ServersChanged,
+  type SlowConsumerStatus,
   type SocketAdapter,
   type SocketCloseEvent,
   type SocketConnectOptions,
@@ -51,7 +132,38 @@ export {
   type StaleConnectionStatus,
   type Stats,
   type Status,
+  type SubOpts,
   type Subscription,
   type SubscriptionOptions,
+  type SyncIterator,
+  type Timeout,
+  type TlsOptions,
+  type TokenAuth,
+  type TraceOptions,
+  type URLParseFn,
   type UniNatsConnectionOptions,
+  type UserPass,
+  type WsConnectionOptions,
+  type WsSocketFactory,
 } from './core/types'
+export {
+  applyWssOnly,
+  hostPort,
+  normalizeWsUrl,
+  parseWsUrl,
+  validateWssOnly,
+  wsUrlParseFn,
+  type ParsedWsUrl,
+} from './core/url'
+export {
+  backoff,
+  createInbox,
+  deadline,
+  deferred,
+  delay,
+  jitter,
+  millis,
+  nanos,
+  syncIterator,
+} from './core/util'
+export { connectWithAdapter } from './core/ws_connect'

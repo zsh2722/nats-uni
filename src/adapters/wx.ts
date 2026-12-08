@@ -1,5 +1,5 @@
-import { toUint8Array } from '../core/binary'
 import { NatsUniError } from '../core/errors'
+import { getGlobalObject, toUint8Array } from '../core/runtime'
 import type {
   RandomBytesSource,
   SocketAdapter,
@@ -44,13 +44,21 @@ export interface WxGlobalLike {
 
 declare const wx: WxGlobalLike | undefined
 
+function toSocketSendError(err: unknown): Error {
+  if (err instanceof Error) return err
+  const detail = (err as { errMsg?: string; message?: string })?.errMsg ||
+    (err as { message?: string })?.message ||
+    String(err)
+  return new Error(detail)
+}
+
 /**
- * 读取微信小程序运行时全局对象：优先读取自定义注入，其次读取词法全局 `wx`，最后回退 `globalThis.wx`。
+ * 读取微信小程序运行时全局对象：优先读取自定义注入，其次读取词法全局 wx，最后安全回退全局对象。
  */
 export function getWxRuntime(customWx?: WxGlobalLike): WxGlobalLike | undefined {
   if (customWx) return customWx
   if (typeof wx !== 'undefined' && wx) return wx
-  return (globalThis as { wx?: WxGlobalLike }).wx
+  return getGlobalObject().wx as WxGlobalLike | undefined
 }
 
 export function resolveWxGlobal(customWx?: WxGlobalLike): WxGlobalLike {
@@ -65,8 +73,7 @@ export function resolveWxGlobal(customWx?: WxGlobalLike): WxGlobalLike {
 }
 
 /**
- * 基于微信小程序 `wx.getRandomValues` 构建跨 Realm 安全的 RandomBytesSource。
- * 使用 Object.prototype.toString / ArrayBuffer.isView 检测跨上下文二进制，绝不使用 instanceof ArrayBuffer。
+ * 基于微信小程序 wx.getRandomValues 构建跨 Realm 安全的 RandomBytesSource。
  */
 export function createWxRandomSource(customWx?: WxGlobalLike): RandomBytesSource {
   const wxRuntime = getWxRuntime(customWx)
@@ -126,7 +133,7 @@ export function createWxRandomSource(customWx?: WxGlobalLike): RandomBytesSource
 }
 
 /**
- * 创建原生微信小程序 `wx.connectSocket` 适配器。
+ * 创建原生微信小程序 wx.connectSocket 适配器。
  */
 export function createWxSocketAdapter(customWx?: WxGlobalLike): SocketAdapter {
   const wxRuntime = resolveWxGlobal(customWx)
@@ -154,12 +161,7 @@ export function createWxSocketAdapter(customWx?: WxGlobalLike): SocketAdapter {
             task.send({
               data,
               success: () => resolve(),
-              fail: (err) =>
-                reject(
-                  err instanceof Error
-                    ? err
-                    : new Error(String((err as { errMsg?: string })?.errMsg || err))
-                ),
+              fail: (err) => reject(toSocketSendError(err)),
             })
           })
         },

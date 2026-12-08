@@ -14,8 +14,20 @@ import {
   type WxSocketTask,
 } from '../src/adapters/wx'
 import { NatsUniError } from '../src/core/errors'
+import { encodeUtf8, toExactArrayBuffer } from '../src/core/runtime'
+import { connect as indexConnect, wsconnect as indexWsConnect } from '../src/index'
+import { connect as uniConnect, wsconnect as uniWsConnect } from '../src/uni'
+import { connect as webConnect, wsconnect as webWsConnect } from '../src/web'
+import { connect as wxConnect, wsconnect as wxWsConnect } from '../src/wx'
 
-describe('platform adapters', () => {
+describe('platform adapters & entry parity', () => {
+  it('四个入口均导出一致的 connect / wsconnect', () => {
+    expect(indexWsConnect).toBe(indexConnect)
+    expect(webWsConnect).toBe(webConnect)
+    expect(uniWsConnect).toBe(uniConnect)
+    expect(wxWsConnect).toBe(wxConnect)
+  })
+
   it('createUniSocketAdapter 正确传递 complete 回调与握手选项', async () => {
     const sent: ArrayBuffer[] = []
     let capturedOpts: Parameters<UniGlobalLike['connectSocket']>[0] | undefined
@@ -57,6 +69,74 @@ describe('platform adapters', () => {
     const buf = new Uint8Array([1, 2, 3]).buffer
     await task.send(buf)
     expect(sent).toEqual([buf])
+  })
+
+  it('纯浏览器 H5 下即使存在 uni 全局也优先使用原生 WebSocket 适配器', async () => {
+    const uniConnectSpy = vi.fn()
+    const wsInstances: Array<{ url: string; binaryType: string }> = []
+
+    class MockWebSocket {
+      binaryType = 'blob'
+      url: string
+      onopen: (() => void) | null = null
+      onmessage: ((e: { data: ArrayBuffer }) => void) | null = null
+      onclose: ((e: { code: number; reason: string; wasClean: boolean }) => void) | null = null
+      onerror: ((e: Event) => void) | null = null
+
+      constructor(url: string) {
+        this.url = url
+        wsInstances.push(this)
+        queueMicrotask(() => {
+          this.onopen?.()
+          this.onmessage?.({
+            data: toExactArrayBuffer(
+              encodeUtf8(
+                'INFO {"server_id":"H5","version":"2.10.0","proto":1,"go":"1.22","host":"127.0.0.1","port":8443,"headers":true,"max_payload":1048576}\r\n'
+              )
+            ),
+          })
+        })
+      }
+
+      send(data: ArrayBuffer) {
+        const txt = new TextDecoder().decode(new Uint8Array(data))
+        if (txt.includes('PING\r\n')) {
+          queueMicrotask(() => {
+            this.onmessage?.({ data: toExactArrayBuffer(encodeUtf8('PONG\r\n')) })
+          })
+        }
+      }
+
+      close() {
+        queueMicrotask(() => {
+          this.onclose?.({ code: 1000, reason: '', wasClean: true })
+        })
+      }
+    }
+
+    const g = globalThis as Record<string, unknown>
+    const origWindow = g.window
+    const origDoc = g.document
+    const origWs = g.WebSocket
+    const origUni = g.uni
+
+    try {
+      g.window = g
+      g.document = {}
+      g.WebSocket = MockWebSocket
+      g.uni = { connectSocket: uniConnectSpy }
+
+      const nc = await indexConnect({ servers: 'wss://h5.example.com:8443' })
+      expect(uniConnectSpy).not.toHaveBeenCalled()
+      expect(wsInstances).toHaveLength(1)
+      expect(wsInstances[0]!.binaryType).toBe('arraybuffer')
+      await nc.close()
+    } finally {
+      g.window = origWindow
+      g.document = origDoc
+      g.WebSocket = origWs
+      g.uni = origUni
+    }
   })
 
   it('createWxRandomSource 能兼容微信跨 Realm 返回的 ArrayBuffer', async () => {
