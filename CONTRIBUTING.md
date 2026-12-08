@@ -29,18 +29,22 @@ NATS_E2E_URL=wss://demo.nats.io:8443 npm run test:e2e
 
 ## 架构与编码红线
 
-`nats-uni` 严格对标官方 `@nats-io/nats-core@3.5.0` 接口与协议状态机，同时服务于多端受限运行时。所有进入 `src/` 的代码必须遵守以下红线：
+`nats-uni` 来源于对官方 [nats-io/nats.js](https://github.com/nats-io/nats.js) 仓库中 `@nats-io/nats-core@3.5.0`（Apache-2.0）与 NATS Client Protocol（`protocol: 1`）的零外部运行时依赖独立重实现，同时服务于多端受限运行时。所有进入 `src/` 的代码必须遵守以下红线：
 
-1. **零外部运行时依赖**：`package.json` 的 `dependencies` 必须保持为空（`{}`），禁止引入需要运行时 polyfill 的第三方包。
-2. **严禁 ES5 / 小程序不兼容语法**：
+1. **上游来源与逻辑一致性规则**：
+   - 模块职责、公开/内部命名、错误类及协议状态机必须严格对齐 `@nats-io/nats-core@3.5.0`（例如 `respondMessage`、`headers()` 参数校验、`wsUrlParseFn` 显式补全 `:443`/`:80` 以配合 `hostPort` 与 Gossip 去重、`nkeyAuthenticator` 无 `nonce` 返回结构等）。
+   - 修改核心协议或状态机行为前，必须先对照上游源码核实是否存在真逻辑差异，严禁私自改写导致不可预估偏差。
+2. **零外部运行时依赖**：`package.json` 的 `dependencies` 必须保持为空（`{}`），禁止引入需要运行时 polyfill 的第三方包。
+3. **严禁 ES5 / 小程序不兼容语法**：
    - 禁止使用 `BigInt()`、`123n` 字面量或 `**` 幂运算（防微信小程序 ES6 转 ES5 崩溃）。
    - 禁止裸调用 `new URL(...)`、`new AbortController(...)`、`queueMicrotask(...)` 或裸访问 `globalThis`（须使用 `src/core/runtime.ts` 与 `src/core/url.ts` 提供的安全封装）。
    - 禁止使用 `instanceof ArrayBuffer` 或 `instanceof Uint8Array`（须使用 `isArrayBuffer` / `isUint8Array` 等跨 Realm 安全判断）。
-   - 禁止在模块顶层直接实例化 `new TextEncoder()` / `new TextDecoder()`（须走懒初始化与纯 JS UTF-8 兜底）。
-3. **跨端兼容与类型严谨**：
+   - 禁止在模块顶层直接或通过 `encodeUtf8` 等辅助函数间接实例化 `new TextEncoder()` / `new TextDecoder()`（固定 ASCII 协议常量须使用静态 `Uint8Array` 字节数组，运行时懒初始化须带 `try/catch` 与纯 JS UTF-8 兜底）。
+   - `uni` / `wx` 适配器调用 `connectSocket`、`close` 等方法须显式传入 `complete` / `fail` 回调，避免返回未处理 Promise 引起运行时异常。
+4. **跨端兼容与类型严谨**：
    - TypeScript 启用严格模式（`strict: true`、`noUncheckedIndexedAccess: true`、`noImplicitOverride: true`）。
    - ESLint 要求 `--max-warnings 0`，且类型导入须使用内联 `type` 语法（如 `import { type Foo } from './bar'`）。
-4. **协议与文档同步**：
+5. **协议与文档同步**：
    - 新增或修改公开 API 须同步更新四个入口（`.`、`./web`、`./uni`、`./wx`）的导出与测试。
    - 若修改版本或对外行为，请同步更新 `CHANGELOG.md`（遵循 Keep a Changelog 格式）。
 
