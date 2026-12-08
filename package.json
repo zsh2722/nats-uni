@@ -4,7 +4,13 @@
   "type": "module",
   "description": "Zero-dependency, standard NATS client for H5, uni-app, and WeChat Mini Programs.",
   "license": "Apache-2.0",
-  "author": "zsh2722",
+  "author": "张松河 (zsh2722)",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/zsh2722/nats-uni.git"
@@ -27,8 +33,10 @@
   ],
   "files": [
     "dist",
+    "!dist/*.zip",
     "README.md",
     "README.zh-CN.md",
+    "CHANGELOG.md",
     "LICENSE",
     "NOTICE"
   ],
