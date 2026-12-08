@@ -1,0 +1,45 @@
+# 更新日志
+
+本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 规范，版本号遵循 [语义化版本（SemVer）](https://semver.org/lang/zh-CN/)。
+
+## [Unreleased]
+
+### 改进
+
+- 完善开源 SDK 工程规范：`package.json` 的 `exports` 区分 ESM（`.d.ts`）与 CJS（`.d.cts`）条件类型映射，补充 `engines`、`publishConfig` 与 `./package.json` 导出。
+- 修正 npm 打包白名单，显式排除 `dist/*.zip` 并纳入 `CHANGELOG.md`。
+- 新增 `CHANGELOG.md`、`CONTRIBUTING.md`、`SECURITY.md`、`CODE_OF_CONDUCT.md`、GitHub Issue/PR 模板及 CI/Release 自动化工作流。
+- `uni_modules` 构建脚本改为从根目录 `CHANGELOG.md` 自动同步历史发布版本记录。
+
+## [0.3.0] - 2026-12-08
+
+### 新增
+
+- 严格对标 `@nats-io/nats-core@3.5.0` 重构协议状态机（`ProtocolHandler`、`Servers`、`Heartbeat`、`MuxSubscription`、`QueuedIterator`），完整对齐 14 个官方错误类与 12 种 `Status` 事件。
+- 新增零依赖自定义 NKey / JWT / `.creds` 签名注入（`NKeySigner`、`NKeySeedProvider`）与 `authenticatorPending` 诊断事件支持。
+- 统一多端适配器全局访问（`getWebSocketConstructor`、`getUniRuntime`、`getWxRuntime`），并在 `.` / `./web` / `./uni` / `./wx` 四个入口统一导出 `connect` 与 `wsconnect`。
+
+### 变更
+
+- 许可证调整为 **Apache-2.0**，补充 `NOTICE` 上游归属声明以及独立第三方项目与商标声明。
+- 完善中英双语文档（`README.md`、`README.zh-CN.md`），系统说明库定位、设计依托、核心原理与官方标准边界。
+- 同步生成 DCloud `uni_modules/zsh-nats-uni` 插件包说明文档、许可文件与包体积记录。
+
+## [0.2.0] - 2026-12-07
+
+### 新增
+
+- 重写为零外部运行时依赖的标准 NATS Core 客户端，全面兼容微信 `WAServiceMainContext` / `WASubContext` 双 Realm 沙箱与 ES5 转译。
+- 实现增量字节级协议解析状态机（`Parser`）、无 `BigInt` 双 32 位 NUID 与异步熵池预热、跨 Realm 二进制安全检测及沙箱安全 URL/Abort/微任务原语。
+- 新增 DCloud `uni_modules/zsh-nats-uni` 插件自动化构建脚本（`scripts/build-uni-module.mjs`）及真实 `nats-server` WebSocket E2E 与微信沙箱单元测试。
+
+## [0.1.0] - 2026-12-07
+
+### 新增
+
+- 初始化 `nats-uni` 多端 NATS WebSocket SDK（兼容 H5、uni-app 与微信小程序）及基础测试套件。
+
+[Unreleased]: https://github.com/zsh2722/nats-uni/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/zsh2722/nats-uni/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/zsh2722/nats-uni/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/zsh2722/nats-uni/releases/tag/v0.1.0
