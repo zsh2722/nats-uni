@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AuthorizationError,
   ConnectionError,
   DrainingConnectionError,
   InvalidArgumentError,
+  NoRespondersError,
   PermissionViolationError,
+  RequestError,
 } from '../src/core/errors'
 import { headers } from '../src/core/headers'
 import type { NatsConnectionImpl } from '../src/core/nats'
+import { QueuedIteratorImpl } from '../src/core/queued_iterator'
 import { concatBytes, decodeUtf8, encodeUtf8, toExactArrayBuffer } from '../src/core/runtime'
+import { SocketAdapterTransport } from '../src/core/transport'
 import type {
   Msg,
   SocketAdapter,
@@ -16,6 +21,7 @@ import type {
   SocketMessageEvent,
   SocketOpenEvent,
   SocketTaskLike,
+  Status,
 } from '../src/core/types'
 import { connectWithAdapter } from '../src/core/ws_connect'
 
@@ -480,5 +486,367 @@ describe('官方 @nats-io/nats-core 3.5.0 协议契约与状态机回归测试',
     expect(debugLogs.length).toBeGreaterThan(0)
 
     await nc.close()
+  })
+
+  it('noMux request 在 nc.close() 时立即 reject RequestError；requestMany noMux 识别 503 No Responders；已关闭连接 status() 立即结束', async () => {
+    const adapter = createProgrammableAdapter(({ emitText, onClientLine }) => {
+      onClientLine((line) => {
+        if (line === 'PING') {
+          emitText('PONG\r\n')
+        } else if (line.startsWith('PUB missing.503 ')) {
+          const parts = line.split(' ')
+          const reply = parts[2]!
+          const hdr = 'NATS/1.0 503 No Responders\r\n\r\n'
+          const hLen = encodeUtf8(hdr).byteLength
+          emitText(`HMSG ${reply} 1 ${hLen} ${hLen}\r\n${hdr}\r\n`)
+        }
+      })
+      queueMicrotask(() => emitText(DEFAULT_INFO))
+    })
+
+    const nc = await connectWithAdapter(adapter, { servers: 'wss://mock.local:8443' })
+
+    // 1. requestMany noMux 识别带描述的 503 No Responders
+    const iter = await nc.requestMany('missing.503', 'hi', { noMux: true, maxWait: 1000 })
+    let multiErr: unknown
+    try {
+      for await (const _m of iter) {
+        // empty
+      }
+    } catch (e) {
+      multiErr = e
+    }
+    expect(multiErr).toBeInstanceOf(NoRespondersError)
+
+    // 2. request noMux 在 nc.close() 时立即 reject，不永久挂起
+    const reqP = nc.request('never.reply', 'ping', { noMux: true, timeout: 10000 })
+    await nc.flush()
+    const start = Date.now()
+    await nc.close()
+    await expect(reqP).rejects.toBeInstanceOf(RequestError)
+    expect(Date.now() - start).toBeLessThan(1000)
+
+    // 3. 已关闭连接调用 status() 应立即结束
+    const postStatuses: Status[] = []
+    for await (const s of nc.status()) {
+      postStatuses.push(s)
+    }
+    expect(postStatuses).toEqual([])
+  })
+
+  it('QueuedIteratorImpl 消费 CallbackFn 后 getPending 归零且异步 yield 期间并发 push+stop 不丢尾部消息', async () => {
+    const qi = new QueuedIteratorImpl<string>()
+    qi.push('a')
+    qi.push(() => {})
+    qi.push('b')
+
+    const got: string[] = []
+    for await (const item of qi) {
+      got.push(item)
+      if (item === 'b') {
+        await new Promise((r) => setTimeout(r, 10))
+        qi.push('tail')
+        qi.stop()
+      }
+    }
+
+    expect(got).toEqual(['a', 'b', 'tail'])
+    expect(qi.getPending()).toBe(0)
+    expect(qi.getProcessed()).toBe(3)
+  })
+
+  it('异步迭代器订阅在 nc.drain() 期间能消费完队列并允许 msg.respond()，且未迭代订阅不阻塞 drain()', async () => {
+    const replies: string[] = []
+    let emitToClient!: (t: string) => void
+
+    const adapter = createProgrammableAdapter(({ emitText, onClientLine }) => {
+      emitToClient = emitText
+      onClientLine((line, payload) => {
+        if (line === 'PING') {
+          emitText('PONG\r\n')
+        } else if (line.startsWith('PUB ')) {
+          replies.push(`${line}:${payload ? decodeUtf8(payload) : ''}`)
+        }
+      })
+      queueMicrotask(() => emitText(DEFAULT_INFO))
+    })
+
+    const nc = await connectWithAdapter(adapter, { servers: 'wss://mock.local:8443' })
+
+    // 未启动迭代的订阅不应阻塞 drain
+    nc.subscribe('idle.iter')
+
+    const activeSub = nc.subscribe('work.iter')
+    let responded = false
+    const worker = (async () => {
+      for await (const msg of activeSub) {
+        await new Promise((r) => setTimeout(r, 30))
+        expect(msg.respond('iter-ok')).toBe(true)
+        responded = true
+      }
+    })()
+
+    await nc.flush()
+    emitToClient('MSG work.iter 2 reply.iter 3\r\njob\r\n')
+    await new Promise((r) => setTimeout(r, 5))
+
+    await nc.drain()
+    await worker
+
+    expect(responded).toBe(true)
+    expect(replies.some((r) => r.includes('reply.iter') && r.includes('iter-ok'))).toBe(true)
+    expect(nc.isClosed()).toBe(true)
+  })
+
+  it('握手窗口期 flush() 不造成 PING/PONG 错位，且重连保留 offline PUB、正确计算 _resub(max) 与重连后 unsubscribe(max)', async () => {
+    const commands: string[] = []
+    let dropFn!: () => void
+    let emitFn!: (t: string) => void
+    let currentAttempt = 0
+
+    const adapter = createProgrammableAdapter(({ attempt, emitText, drop, onClientLine }) => {
+      currentAttempt = attempt
+      dropFn = () => drop({ code: 1006, reason: 'drop', wasClean: false })
+      emitFn = emitText
+      onClientLine((line) => {
+        commands.push(`${attempt}:${line}`)
+        if (line === 'PING') {
+          emitText('PONG\r\n')
+        }
+      })
+      if (attempt === 2) {
+        // 延后发送 INFO 制造重连握手窗口期
+        setTimeout(() => emitText(DEFAULT_INFO), 35)
+      } else {
+        queueMicrotask(() => emitText(DEFAULT_INFO))
+      }
+    })
+
+    const nc = (await connectWithAdapter(adapter, {
+      servers: 'wss://mock.local:8443',
+      reconnectTimeWait: 10,
+      reconnectJitter: 0,
+    })) as NatsConnectionImpl
+
+    // 验证 _resub(sub, subject, max) 保留 max 并向新 sid 发 UNSUB
+    const resubSub = nc.subscribe('alpha.1', { callback: () => {} })
+    await nc.flush()
+    emitFn(`MSG alpha.1 ${resubSub.getID()} 1\r\nx\r\n`)
+    await nc.flush()
+    nc._resub(resubSub, 'alpha.2', 2)
+    await nc.flush()
+    expect(commands).toContain(`1:SUB alpha.2 ${resubSub.getID()}`)
+    expect(commands).toContain(`1:UNSUB ${resubSub.getID()} 2`)
+    emitFn(`MSG alpha.2 ${resubSub.getID()} 1\r\ny\r\nMSG alpha.2 ${resubSub.getID()} 1\r\nz\r\n`)
+    await nc.flush()
+    expect(resubSub.isClosed()).toBe(true)
+
+    // 验证重连后 unsubscribe(max) 扣除重连前已收数
+    const reconSub = nc.subscribe('beta.>', { callback: () => {} })
+    await nc.flush()
+    emitFn(`MSG beta.1 ${reconSub.getID()} 1\r\n1\r\nMSG beta.2 ${reconSub.getID()} 1\r\n2\r\n`)
+    await nc.flush()
+    expect(reconSub.getReceived()).toBe(2)
+
+    // 断连并进入握手窗口期：离线 publish + flush()
+    dropFn()
+    await new Promise((r) => setTimeout(r, 15))
+    nc.publish('offline.win', 'v1')
+    const winFlush = nc.flush()
+
+    await winFlush
+    expect(currentAttempt).toBe(2)
+    expect(commands.some((c) => c.startsWith('2:PUB offline.win'))).toBe(true)
+
+    // 校验 PING/PONG 没有错位
+    await nc.flush()
+
+    // 重连后总上限设为 5，已收 2 条，应向新服务端发送 UNSUB <sid> 3
+    reconSub.unsubscribe(5)
+    await nc.flush()
+    expect(commands).toContain(`2:UNSUB ${reconSub.getID()} 3`)
+
+    // 迭代器订阅 unsubscribe() / drain() 不发送重复 UNSUB
+    const iterSub = nc.subscribe('nodup.sub')
+    await nc.flush()
+    const iterSid = iterSub.getID()
+    const consume = (async () => {
+      for await (const _m of iterSub) {
+        // empty
+      }
+    })()
+    iterSub.unsubscribe()
+    await consume
+    await nc.flush()
+    const unsubCount = commands.filter((c) => c === `2:UNSUB ${iterSid}`).length
+    expect(unsubCount).toBe(1)
+
+    await nc.close()
+  })
+
+  it('单节点不派发空 update 事件，maxReconnectAttempts=0 不重连，认证过期与首连切节点容错精确对齐', async () => {
+    // 1. 验证 maxReconnectAttempts: 0 断连后直接关闭而不重连
+    let attemptsZero = 0
+    let dropZero!: () => void
+    const adapterZero = createProgrammableAdapter(({ attempt, emitText, drop, onClientLine }) => {
+      attemptsZero = attempt
+      dropZero = () => drop({ code: 1006, reason: 'lost', wasClean: false })
+      onClientLine((line) => {
+        if (line === 'PING') emitText('PONG\r\n')
+      })
+      queueMicrotask(() => emitText(DEFAULT_INFO))
+    })
+
+    const ncZero = await connectWithAdapter(adapterZero, {
+      servers: 'wss://mock.local:8443',
+      reconnect: true,
+      maxReconnectAttempts: 0,
+      reconnectTimeWait: 10,
+      reconnectJitter: 0,
+    })
+
+    const statusTypesZero: string[] = []
+    const statusTask = (async () => {
+      for await (const s of ncZero.status()) {
+        statusTypesZero.push(s.type)
+      }
+    })()
+
+    dropZero()
+    await ncZero.closed()
+    await statusTask
+    expect(attemptsZero).toBe(1)
+    expect(statusTypesZero).not.toContain('update')
+    expect(statusTypesZero).not.toContain('reconnecting')
+
+    // 2. 节点 1 首连 AuthorizationError -> 切节点 2 成功 -> 运行时首次 UserAuthenticationExpiredError 不断死且不发 staleConnection
+    let emitNode2!: (t: string) => void
+    let node2Connects = 0
+    const adapterAuth = createProgrammableAdapter(({ url, emitText, onClientLine }) => {
+      if (url.includes('node1')) {
+        onClientLine((line) => {
+          if (line.startsWith('CONNECT ')) {
+            emitText("-ERR 'Authorization Violation'\r\n")
+          }
+        })
+        queueMicrotask(() => emitText(DEFAULT_INFO))
+        return
+      }
+      node2Connects += 1
+      emitNode2 = emitText
+      onClientLine((line) => {
+        if (line === 'PING') emitText('PONG\r\n')
+      })
+      queueMicrotask(() => emitText(DEFAULT_INFO))
+    })
+
+    const ncAuth = await connectWithAdapter(adapterAuth, {
+      servers: ['wss://node1.local:8443', 'wss://node2.local:8443'],
+      noRandomize: true,
+      reconnectTimeWait: 10,
+      reconnectJitter: 0,
+    })
+
+    const authStatuses: string[] = []
+    void (async () => {
+      for await (const s of ncAuth.status()) {
+        authStatuses.push(s.type)
+      }
+    })()
+
+    emitNode2("-ERR 'User Authentication Expired'\r\n")
+    await new Promise((r) => setTimeout(r, 80))
+
+    expect(node2Connects).toBe(2)
+    expect(ncAuth.isClosed()).toBe(false)
+    expect(authStatuses).not.toContain('staleConnection')
+    expect(authStatuses).toContain('reconnect')
+
+    await ncAuth.close()
+  })
+
+  it('服务端发 INFO + -ERR 后立即关连接时不丢失 -ERR；SocketAdapterTransport.onError 建连失败完整收口', async () => {
+    // 1. INFO + -ERR 同批下发后立即 close，必须拿到 AuthorizationError
+    const errAdapter: SocketAdapter = {
+      name: 'immediate-err',
+      connect(): SocketTaskLike {
+        let onMsg: ((e: SocketMessageEvent) => void) | undefined
+        let onClose: ((e: SocketCloseEvent) => void) | undefined
+        return {
+          send(data: ArrayBuffer) {
+            const text = decodeUtf8(new Uint8Array(data))
+            if (text.includes('CONNECT ')) {
+              queueMicrotask(() => {
+                onMsg?.({
+                  data: toExactArrayBuffer(encodeUtf8("-ERR 'Authorization Violation'\r\n")),
+                })
+                onClose?.({ code: 1008, reason: 'auth failed', wasClean: false })
+              })
+            }
+          },
+          close() {},
+          onOpen(fn) {
+            queueMicrotask(() => {
+              fn({})
+              onMsg?.({ data: toExactArrayBuffer(encodeUtf8(DEFAULT_INFO)) })
+            })
+          },
+          onMessage(fn) {
+            onMsg = fn
+          },
+          onClose(fn) {
+            onClose = fn
+          },
+          onError() {},
+        }
+      },
+    }
+
+    await expect(
+      connectWithAdapter(errAdapter, {
+        servers: 'wss://mock.local:8443',
+        reconnect: false,
+      })
+    ).rejects.toBeInstanceOf(AuthorizationError)
+
+    // 2. SocketAdapterTransport.onError 建连阶段失败时正确设置 closed() 为错误且触发 task.close
+    let closeCalls = 0
+    const transport = new SocketAdapterTransport({
+      name: 'err-on-dial',
+      connect(): SocketTaskLike {
+        return {
+          send() {},
+          close() {
+            closeCalls += 1
+          },
+          onOpen() {},
+          onMessage() {},
+          onClose() {},
+          onError(fn) {
+            queueMicrotask(() => fn({ errMsg: 'connect fail' }))
+          },
+        }
+      },
+    })
+
+    await expect(
+      transport.connect(
+        {
+          hostname: 'mock.local',
+          port: 8443,
+          listen: 'mock.local:8443',
+          src: 'wss://mock.local:8443/',
+          tlsName: '',
+          reconnects: 0,
+          lastConnect: 0,
+          gossiped: false,
+          didConnect: false,
+        },
+        {}
+      )
+    ).rejects.toBeInstanceOf(ConnectionError)
+    expect(transport.isClosed).toBe(true)
+    expect(closeCalls).toBe(1)
+    expect(await transport.closed()).toBeInstanceOf(ConnectionError)
   })
 })
