@@ -1,6 +1,6 @@
 {
   "name": "nats-uni",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "Zero-dependency, standard NATS client for H5, uni-app, and WeChat Mini Programs.",
   "license": "Apache-2.0",
