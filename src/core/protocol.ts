@@ -57,8 +57,8 @@ import type {
 import { deferred, delay, extend, timeout } from './util'
 
 const FLUSH_THRESHOLD = 1024 * 32
-const PONG_CMD = encodeUtf8('PONG\r\n')
-const PING_CMD = encodeUtf8('PING\r\n')
+const PONG_CMD = new Uint8Array([80, 79, 78, 71, 13, 10])
+const PING_CMD = new Uint8Array([80, 73, 78, 71, 13, 10])
 const DEFAULT_CLOSE_TIMEOUT = 2000
 const ERR_RECONNECT_HANDLER_FAILED = 'client option reconnectToServer handler failed'
 const ERR_RECONNECT_HANDLER_NOT_IN_POOL = 'returned server is not in the pool'
@@ -142,6 +142,7 @@ export class SubscriptionImpl extends QueuedIteratorImpl<Msg> implements Subscri
   requestSubject?: string
   slow?: SlowNotifier
   callback: MsgCallback<Msg>
+  receivedAtReconnect = 0
   private readonly inflightCallbacks = new Set<Promise<void>>()
 
   constructor(protocol: ProtocolHandler, subject: string, opts: SubscriptionOptions = {}) {
@@ -259,8 +260,8 @@ export class SubscriptionImpl extends QueuedIteratorImpl<Msg> implements Subscri
     }
     if (!this.drained) {
       this.cancelTimeout()
-      this.draining = true
       this.protocol.unsub(this)
+      this.draining = true
       this.drained = this.protocol
         .flush(deferred<void>())
         .then(async () => {
@@ -268,9 +269,15 @@ export class SubscriptionImpl extends QueuedIteratorImpl<Msg> implements Subscri
             await Promise.allSettled(Array.from(this.inflightCallbacks))
           }
           this.protocol.subscriptions.cancel(this)
+          if (!this.noIterator && this.yielding) {
+            await this.closed
+          }
         })
-        .catch(() => {
+        .catch(async () => {
           this.protocol.subscriptions.cancel(this)
+          if (!this.noIterator && this.yielding) {
+            await this.closed
+          }
         })
     }
     return this.drained
@@ -493,6 +500,7 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
   private connectPromise: Promise<void> | null = null
   private dialDelay: Delay | null = null
   private raceTimer: Timeout<never> | undefined
+  private readLoop: Promise<void> | undefined
 
   constructor(
     options: ParsedUniOptions,
@@ -537,6 +545,19 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
     pongs.forEach((p) => {
       p.reject(err)
     })
+    if (this.outbound.buffers.length > 0) {
+      let bytes = 0
+      const kept: Uint8Array[] = []
+      for (let i = 0; i < this.outbound.buffers.length; i++) {
+        const b = this.outbound.buffers[i]!
+        if (b !== PING_CMD) {
+          kept.push(b)
+          bytes += b.length
+        }
+      }
+      this.outbound.buffers = kept
+      this.outbound.byteLength = bytes
+    }
     this.parser = new Parser(this)
     this.infoReceived = false
     this.abortAuth()
@@ -571,19 +592,27 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
     if (typeof this.transportFactory?.factory !== 'function') {
       throw new Error('transport fn is not set')
     }
+    this.readLoop = undefined
     const t = this.transportFactory.factory()
     this.transport = t
     t.closed().then(async () => {
       if (t !== this.transport) {
         return
       }
-      if (!this.connected) {
+      const wasConnected = this.connected
+      this.connected = false
+      if (this.readLoop) {
+        await this.readLoop
+      }
+      if (t !== this.transport) {
+        return
+      }
+      if (!wasConnected) {
         this.connectError?.(
           t.closeError || this.lastError || new ConnectionError('connection closed')
         )
         return
       }
-      this.connected = false
       if (!this.isClosed()) {
         await this.disconnected(t.closeError || this.lastError)
       }
@@ -613,7 +642,7 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
       type: 'disconnect',
       server: (this.server ?? this.servers.getCurrentServer())?.toString() ?? '',
     })
-    if (this.options.reconnect && !this._draining) {
+    if (this.options.reconnect && this.options.maxReconnectAttempts !== 0 && !this._draining) {
       await this.dialLoop()
         .then(() => {
           this.dispatchStatus({
@@ -639,7 +668,7 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
       const t = this.transport
       const cp = t.connect(srv, this.options)
       await Promise.race([cp, this.raceTimer])
-      ;(async () => {
+      this.readLoop = (async () => {
         try {
           for await (const b of t) {
             if (t !== this.transport) {
@@ -656,7 +685,8 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
             this.transport.disconnect()
           }
         }
-      })().catch(() => {})
+      })()
+      this.readLoop.catch(() => {})
     } catch (err) {
       pong.reject(err)
     }
@@ -676,7 +706,11 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
       this.raceTimer?.cancel()
       this.connected = true
       this.connectError = undefined
-      if (this.lastError instanceof ProtocolError) {
+      if (
+        this.lastError instanceof ProtocolError ||
+        this.lastError instanceof AuthorizationError ||
+        this.lastError instanceof UserAuthenticationExpiredError
+      ) {
         this.lastError = undefined
       }
       this.sendSubscriptions()
@@ -953,8 +987,9 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
     }
     if (this.connectError) {
       this.connectError(err)
-    } else {
-      this.disconnect()
+    } else if (this.transport) {
+      this.transport.stale = true
+      this.transport.disconnect()
     }
   }
 
@@ -1029,7 +1064,7 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
       }
     }
 
-    if (updates) {
+    if (updates && (updates.added.length > 0 || updates.deleted.length > 0)) {
       const { added, deleted } = updates
       this.dispatchStatus({ type: 'update', added, deleted })
     }
@@ -1240,12 +1275,23 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
   }
 
   unsub(s: SubscriptionImpl, max?: number): void {
-    if (!s || this.isClosed()) {
+    if (!s || this.isClosed() || this._closing) {
+      return
+    }
+    if (this.subscriptions.get(s.sid) !== s) {
+      return
+    }
+    if (max === undefined && s.draining) {
       return
     }
     if (this.connected && this.infoReceived) {
-      if (max) {
-        this.sendCommand(`UNSUB ${s.sid} ${max}\r\n`)
+      if (max !== undefined) {
+        const wireMax = max - s.receivedAtReconnect
+        if (wireMax > 0) {
+          this.sendCommand(`UNSUB ${s.sid} ${wireMax}\r\n`)
+        } else {
+          this.sendCommand(`UNSUB ${s.sid}\r\n`)
+        }
       } else {
         this.sendCommand(`UNSUB ${s.sid}\r\n`)
       }
@@ -1257,10 +1303,23 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
     if (!s || this.isClosed()) {
       return
     }
+    const max = s.max
     this.unsub(s)
+    s.max = max
     s.subject = subject
+    s.receivedAtReconnect = s.received
     this.subscriptions.resub(s)
     this._sub(s)
+    if (s.max !== undefined) {
+      const remaining = s.max - s.received
+      if (remaining > 0) {
+        if (this.connected && this.infoReceived) {
+          this.sendCommand(`UNSUB ${s.sid} ${remaining}\r\n`)
+        }
+      } else {
+        this.subscriptions.cancel(s)
+      }
+    }
   }
 
   flush(p?: Deferred<void>): Promise<void> {
@@ -1268,16 +1327,15 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
       p = deferred<void>()
     }
     this.pongs.push(p)
-    if (this.connected && this.infoReceived) {
-      this.outbound.fill(PING_CMD)
-      this.flushPending()
-    }
+    this.outbound.fill(PING_CMD)
+    this.flushPending()
     return p
   }
 
   private sendSubscriptions(): void {
     const cmds: string[] = []
     this.subscriptions.all().forEach((s) => {
+      s.receivedAtReconnect = s.received
       if (s.queue) {
         cmds.push(`SUB ${s.subject} ${s.queue} ${s.sid}${CR_LF}`)
       } else {
@@ -1385,7 +1443,7 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
   }
 
   flushPending(): void {
-    if (!this.infoReceived || !this.connected) {
+    if (!this.infoReceived || !this.connected || !this.transport || this.transport.isClosed) {
       return
     }
     if (this.outbound.size()) {
