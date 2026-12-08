@@ -38,25 +38,46 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./web": {
-      "types": "./dist/web.d.ts",
-      "import": "./dist/web.mjs",
-      "require": "./dist/web.cjs"
+      "import": {
+        "types": "./dist/web.d.ts",
+        "default": "./dist/web.mjs"
+      },
+      "require": {
+        "types": "./dist/web.d.cts",
+        "default": "./dist/web.cjs"
+      }
     },
     "./uni": {
-      "types": "./dist/uni.d.ts",
-      "import": "./dist/uni.mjs",
-      "require": "./dist/uni.cjs"
+      "import": {
+        "types": "./dist/uni.d.ts",
+        "default": "./dist/uni.mjs"
+      },
+      "require": {
+        "types": "./dist/uni.d.cts",
+        "default": "./dist/uni.cjs"
+      }
     },
     "./wx": {
-      "types": "./dist/wx.d.ts",
-      "import": "./dist/wx.mjs",
-      "require": "./dist/wx.cjs"
-    }
+      "import": {
+        "types": "./dist/wx.d.ts",
+        "default": "./dist/wx.mjs"
+      },
+      "require": {
+        "types": "./dist/wx.d.cts",
+        "default": "./dist/wx.cjs"
+      }
+    },
+    "./package.json": "./package.json"
   },
   "scripts": {
     "build": "npm run build:npm && npm run build:uni-module",
