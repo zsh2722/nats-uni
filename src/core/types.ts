@@ -354,7 +354,10 @@ export interface Authenticator {
  */
 export interface NKeySigner {
   getPublicKey(): string
-  sign(input: Uint8Array): Uint8Array | string | Promise<Uint8Array | string>
+  sign(
+    input: Uint8Array,
+    signal?: AbortSignalLike
+  ): Uint8Array | string | Promise<Uint8Array | string>
 }
 
 /**
