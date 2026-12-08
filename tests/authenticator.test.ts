@@ -9,7 +9,12 @@ import {
   usernamePasswordAuthenticator,
 } from '../src/core/authenticator'
 import { InvalidArgumentError } from '../src/core/errors'
-import { base64UrlEncode, encodeUtf8 } from '../src/core/runtime'
+import {
+  type AbortSignalLike,
+  base64UrlEncode,
+  createAbortController,
+  encodeUtf8,
+} from '../src/core/runtime'
 import type { NKeySeedProvider, NKeySigner } from '../src/core/types'
 
 describe('零依赖标准认证器与自定义签名注入测试', () => {
@@ -97,5 +102,55 @@ describe('零依赖标准认证器与自定义签名注入测试', () => {
       nkey: 'PUB_SUAMOCKSEEDVALUE1234',
       sig: 'prov:20-9',
     })
+  })
+
+  it('credsAuthenticator 每次认证只调用一次动态回调，且 nkeyAuthenticator 透传 AbortSignal', async () => {
+    let calls = 0
+    const credsText = [
+      '-----BEGIN NATS USER JWT-----',
+      'jwt.once.value',
+      '------END NATS USER JWT------',
+      '-----BEGIN USER NKEY SEED-----',
+      'SUAONCE123',
+      '------END USER NKEY SEED------',
+    ].join('\r\n')
+
+    let receivedSignal: AbortSignalLike | undefined
+    const provider: NKeySeedProvider = {
+      fromSeed(seed) {
+        return {
+          getPublicKey: () => `PUB_${new TextDecoder().decode(seed)}`,
+          sign: async (_input, signal) => {
+            receivedSignal = signal
+            return new Uint8Array([1, 2, 3])
+          },
+        }
+      },
+    }
+
+    const credsAuth = credsAuthenticator(() => {
+      calls += 1
+      return credsText
+    }, provider)
+    const ac = createAbortController()
+    const res = await credsAuth('nonce-1', ac.signal)
+    expect(calls).toBe(1)
+    expect(receivedSignal).toBe(ac.signal)
+    expect(res).toEqual({
+      jwt: 'jwt.once.value',
+      nkey: 'PUB_SUAONCE123',
+      sig: base64UrlEncode(new Uint8Array([1, 2, 3])),
+    })
+
+    let nkSignal: AbortSignalLike | undefined
+    const nkAuth = nkeyAuthenticator({
+      getPublicKey: () => 'UKEY',
+      sign: (_input, signal) => {
+        nkSignal = signal
+        return 'sig-ok'
+      },
+    })
+    expect(nkAuth('nonce-2', ac.signal)).toEqual({ nkey: 'UKEY', sig: 'sig-ok' })
+    expect(nkSignal).toBe(ac.signal)
   })
 })

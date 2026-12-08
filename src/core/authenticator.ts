@@ -131,14 +131,14 @@ export function nkeyAuthenticator(
     return provider.fromSeed(raw)
   }
 
-  return (nonce): NKeyAuth | Promise<NKeyAuth> => {
+  return (nonce, signal): NKeyAuth | Promise<NKeyAuth> => {
     const resolved = typeof signerOrSeed === 'function' ? signerOrSeed() : signerOrSeed
     const signWith = (kp: NKeySigner): NKeyAuth | Promise<NKeyAuth> => {
       const nkey = kp.getPublicKey()
       if (!nonce) {
         return { nkey, sig: '' }
       }
-      const sigResult = kp.sign(encodeUtf8(nonce))
+      const sigResult = kp.sign(encodeUtf8(nonce), signal)
       if (sigResult && typeof (sigResult as Promise<Uint8Array | string>).then === 'function') {
         return (sigResult as Promise<Uint8Array | string>).then((s) => ({
           nkey,
@@ -242,9 +242,25 @@ export function credsAuthenticator(
     )
   }
   const fn = typeof creds !== 'function' ? () => creds : creds
-  return jwtAuthenticator(
-    () => parseCreds(fn()).jwt,
-    () => parseCreds(fn()).seed,
-    provider
-  )
+  return (nonce, signal): JwtAuth | Promise<JwtAuth> => {
+    const { jwt, seed } = parseCreds(fn())
+    const kp = provider.fromSeed(seed)
+    const nkey = kp.getPublicKey()
+    if (!nonce) {
+      return { jwt, nkey, sig: '' }
+    }
+    const sigResult = kp.sign(encodeUtf8(nonce), signal)
+    if (sigResult && typeof (sigResult as Promise<Uint8Array | string>).then === 'function') {
+      return (sigResult as Promise<Uint8Array | string>).then((s) => ({
+        jwt,
+        nkey,
+        sig: encodeSignature(s, provider),
+      }))
+    }
+    return {
+      jwt,
+      nkey,
+      sig: encodeSignature(sigResult as Uint8Array | string, provider),
+    }
+  }
 }
