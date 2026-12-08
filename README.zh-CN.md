@@ -23,11 +23,13 @@
 
 ---
 
-## 二、依托什么设计实现（设计蓝本与技术背景）
+## 二、库来源与设计依托
 
-### 1. 唯一权威参考蓝本
+### 1. 库的来源（上游蓝本与独立性）
+`nats-uni` 来源于对官方 [nats-io/nats.js](https://github.com/nats-io/nats.js) 仓库中 **`@nats-io/nats-core@3.5.0`**（Apache-2.0 许可证）与 NATS 官方 Client Protocol（`protocol: 1`）的零外部运行时依赖独立重实现，面向 H5、uni-app 与微信小程序受限运行时做了跨端原语与传输层适配（上游归属与修改声明详见 [NOTICE](./NOTICE) 与 [LICENSE](./LICENSE)）。
+
 本库不以简化或自创语法为目标，而是严格以以下官方规范作为唯一工程蓝本：
-- **接口、类型与内部状态机蓝本**：官方最新稳定版 **`@nats-io/nats-core@3.5.0`**（含公开接口、选项校验、14 个官方错误类、12 种 `Status` 状态事件与内部 `ProtocolHandler` / `Servers` / `Heartbeat` / `QueuedIterator` / `MuxSubscription` 模块划分）。
+- **接口、类型与内部状态机蓝本**：官方稳定版 **`@nats-io/nats-core@3.5.0`**（含公开接口、选项校验、14 个官方错误类、12 种 `Status` 状态事件与内部 `ProtocolHandler` / `Servers` / `Heartbeat` / `QueuedIterator` / `MuxSubscription` 模块划分）。
 - **网络线协议蓝本**：NATS 官方 **Client Protocol（`protocol: 1`）** 与 **RFC 6455 WebSocket** 二进制帧传输。
 
 ### 2. 为什么不直接包裹 `@nats-io/nats-core`，而是按其规范零依赖实现？
@@ -106,6 +108,15 @@
 | **产物安全红线** | 构建目标 `es2018`，产出包零 `BigInt`、零 `**` 幂运算、零 `instanceof ArrayBuffer` / `instanceof Uint8Array`、零裸 `URL` / `AbortController` / `queueMicrotask` / `globalThis`、零模块顶层 `new TextEncoder()`。 |
 | **明确平台边界** | 1. 基于 WebSocket 传输，不支持客户端自定义 `tls` 证书配置（传入显式报错）。<br>2. 微信小程序生产环境仅支持 `wss://` 且需配置 socket 合法域名。<br>3. 不支持编译为原生 Kotlin/Swift 的 `uni-app x (UTS)`。<br>4. 零依赖模式下，使用原始 NKey seed 或 `.creds` 需显式注入 `NKeySigner` 或 `NKeySeedProvider`（Bearer JWT 可零配置直接使用）。 |
 
+### 编写与维护规则
+
+为保证 SDK 在后续迭代中不偏离上游规范并持续兼容多端沙箱环境，代码设计与维护必须遵守以下四条规则：
+
+1. **上游逻辑与命名强一致规则**：与 `@nats-io/nats-core@3.5.0` 对应的模块划分、公开/内部类名、方法签名、错误类及 `Status` 语义必须保持一致；对原有行为（包括 `respondMessage`、`headers()` 参数校验、`wsUrlParseFn` 显式补全 `:443`/`:80` 以配合 `hostPort` 与集群 Gossip 去重、`nkeyAuthenticator` 无 `nonce` 返回 `{ nkey, sig: '' }` 等）进行任何调整前，必须先对照上游源码确认存在真逻辑差异，严禁私自改写导致不可预估偏差。
+2. **零外部运行时依赖规则**：`package.json` 的 `dependencies` 恒保持 `{}`；密码学私钥与种子解析统一通过 `NKeySigner` / `NKeySeedProvider` 接口注入解耦。
+3. **多端沙箱与 ES5 产物红线规则**：构建目标为 `es2018`，禁止 `BigInt`、`**`、`instanceof ArrayBuffer`/`Uint8Array`、裸调用 `URL`/`AbortController`/`queueMicrotask`/`globalThis`，以及在模块顶层直接或通过 `encodeUtf8` 等辅助函数间接触发 `new TextEncoder()`/`new TextDecoder()`（固定 ASCII 协议常量须使用静态 `Uint8Array` 字节数组，运行时懒初始化须带 `try/catch` 与纯 JS UTF-8 兜底）；`uni`/`wx` 底层 socket 调用须显式传递 `complete`/`fail` 回调。
+4. **严格类型与契约验证门禁**：任何改动须满足 TypeScript 严格检查、`eslint --max-warnings 0`、全量协议/状态机单元测试、真实 WebSocket 环回测试以及微信双 Realm 产物级合规测试全量通过。
+
 ---
 
 ## 安装方式
@@ -172,12 +183,12 @@ import {
   type NKeySigner,
 } from 'nats-uni'
 
-// 方式 A：注入自定义 NKeySigner（可接入 WebCrypto、小程序硬件/后端签名接口）
+// 方式 A：注入自定义 NKeySigner（可接入 WebCrypto、小程序硬件/后端签名接口，支持可选 AbortSignal 透传）
 const customSigner: NKeySigner = {
   getPublicKey: () => 'UA...',
-  sign: async (nonceBytes) => {
+  sign: async (nonceBytes, signal) => {
     // 返回签名原始字节（自动转为 URL-safe Base64）或已编码字符串均可
-    return await signNonceRemotely(nonceBytes)
+    return await signNonceRemotely(nonceBytes, signal)
   },
 }
 
@@ -228,7 +239,7 @@ const nc = await connect({
 | `nats-uni/wx` | 原生微信小程序（>= 2.15.0） / Taro | `wx.connectSocket` | 完整支持（`WAServiceMainContext`/`WASubContext` 跨 Realm 安全，兼容 ES5 转译） |
 | — | `uni-app x` (UTS) | — | 不支持（UTS 原生编译不直接运行 JS SDK） |
 
-> 说明：在纯浏览器 H5 中若通过统一入口 `nats-uni` 调用 `connect()`（同时存在 `uni` 与原生 `WebSocket`，且无 `wx` / `plus`），SDK 会自动优先选用原生 `WebSocket` 适配器，以保证二进制帧类型完全可控。
+> 说明：在纯浏览器 H5 中若通过统一入口 `nats-uni` 调用 `connect()`（同时存在 `uni` 与原生 `WebSocket`，且无 `wx.connectSocket` / `plus`，兼容微信内置浏览器 H5 引入 `jweixin`），SDK 会自动优先选用原生 `WebSocket` 适配器，以保证二进制帧类型完全可控。
 
 ---
 

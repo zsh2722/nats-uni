@@ -23,9 +23,11 @@
 
 ---
 
-## 2. Design Basis & Rationale (What It Is Built Upon)
+## 2. Origin & Design Basis
 
-### Authoritative Reference
+### Origin & Authoritative Reference
+`nats-uni` is an independent, zero-runtime-dependency re-implementation modeled directly after **`@nats-io/nats-core@3.5.0`** in [nats-io/nats.js](https://github.com/nats-io/nats.js) (Apache-2.0 License) and the official NATS Client Protocol (`protocol: 1`), adapted with cross-realm primitives and transport layers for H5, uni-app, and WeChat Mini Programs (see [NOTICE](./NOTICE) and [LICENSE](./LICENSE) for attribution and modifications).
+
 Rather than inventing custom shortcuts or partial wrappers, `nats-uni` uses two strict reference baselines:
 - **API, Types & State Machine Baseline**: Official stable **`@nats-io/nats-core@3.5.0`** (public API signatures, option validation, all 14 official error classes, all 12 `Status` events, and modular architecture across `ProtocolHandler`, `Servers`, `Heartbeat`, `QueuedIterator`, `MuxSubscription`, etc.).
 - **Wire Protocol Baseline**: Official **NATS Client Protocol (`protocol: 1`)** over **RFC 6455 WebSocket** binary frames.
@@ -84,6 +86,15 @@ Key internal mechanisms:
 | **API & Semantics** | Strictly aligned with **`@nats-io/nats-core@3.5.0`**: method signatures, types, all 14 error classes (`Object.setPrototypeOf` + `cause` safe under ES5), all 12 `Status` types, default `Match.Exact`, cumulative `sub.unsubscribe(max)`, `requestMany` strategies, `headers: false` server protection, and `connect`/`wsconnect` parity across all four entry points. |
 | **Bundle Compliance** | ES2018 target free of `BigInt`, `**` exponentiation, `instanceof ArrayBuffer`/`Uint8Array`, bare `URL` / `AbortController` / `queueMicrotask` / `globalThis`, or module-top-level `TextEncoder`. |
 | **Platform Constraints** | 1. WebSocket transport does not accept custom client `tls` options.<br>2. WeChat Mini Program production builds require `wss://` with configured socket legal domains.<br>3. `uni-app x` (UTS native Kotlin/Swift) is not supported.<br>4. Raw NKey seeds and `.creds` require injecting `NKeySigner` or `NKeySeedProvider` (Bearer JWT works out of the box). |
+
+### Authoring & Maintenance Rules
+
+To keep the SDK faithful to upstream semantics and safe across restricted runtimes, all changes follow four mandatory rules:
+
+1. **Upstream Logic & Naming Parity**: Module boundaries, class/method/error/status names, and established semantics (including `respondMessage`, `headers()` validation, `wsUrlParseFn` preserving explicit `:443`/`:80` ports for `hostPort` and cluster gossip deduplication, and `nkeyAuthenticator` behavior without a `nonce`) must match `@nats-io/nats-core@3.5.0`. Any behavioral change must first be verified against upstream source to confirm a genuine discrepancy—never improvise ad-hoc divergences.
+2. **Zero Runtime Dependencies**: `dependencies` in `package.json` must remain `{}`; cryptographic key/seed handling stays decoupled via `NKeySigner` / `NKeySeedProvider`.
+3. **Cross-Realm & ES5 Bundle Red Lines**: Target `es2018` with zero `BigInt`, `**`, `instanceof ArrayBuffer`/`Uint8Array`, bare `URL`/`AbortController`/`queueMicrotask`/`globalThis`, or top-level `TextEncoder`/`TextDecoder` instantiation (fixed ASCII protocol constants must use static `Uint8Array` literals, and lazy runtime initialization must guard `new` with `try/catch` + pure-JS UTF-8 fallback); `uni`/`wx` socket calls must pass `complete`/`fail` callbacks.
+4. **Strict Verification Gates**: Every change must pass TypeScript strict typechecking, `eslint --max-warnings 0`, full protocol/state-machine unit tests, real TCP WebSocket loopback tests, and WeChat dual-realm bundle compliance checks.
 
 ---
 
@@ -147,12 +158,12 @@ import {
   type NKeySigner,
 } from 'nats-uni'
 
-// Approach A: Custom NKeySigner (WebCrypto, hardware key, or remote signing service)
+// Approach A: Custom NKeySigner (WebCrypto, hardware key, or remote signing service; supports optional AbortSignal)
 const customSigner: NKeySigner = {
   getPublicKey: () => 'UA...',
-  sign: async (nonceBytes) => {
+  sign: async (nonceBytes, signal) => {
     // Return raw signature bytes (auto base64url-encoded) or pre-encoded string
-    return await signNonceRemotely(nonceBytes)
+    return await signNonceRemotely(nonceBytes, signal)
   },
 }
 
@@ -203,7 +214,7 @@ const nc = await connect({
 | `nats-uni/wx` | WeChat Mini Program (>= 2.15.0) / Taro | `wx.connectSocket` | Full support (`WAServiceMainContext` / `WASubContext` cross-realm safe, ES5 safe) |
 | — | `uni-app x` (UTS) | — | Not supported (UTS compiles to native Kotlin/Swift, not JS SDK) |
 
-> Note: When using the unified `nats-uni` entry inside pure browser H5 (where both `uni` and standard `WebSocket` exist without `wx` or `plus`), it automatically prefers the native `WebSocket` adapter for guaranteed `arraybuffer` frame control.
+> Note: When using the unified `nats-uni` entry inside pure browser H5 (where both `uni` and standard `WebSocket` exist without `wx.connectSocket` or `plus`, compatible with `jweixin` in WeChat browser H5), it automatically prefers the native `WebSocket` adapter for guaranteed `arraybuffer` frame control.
 
 ---
 
