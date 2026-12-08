@@ -148,6 +148,7 @@ nc.publish('demo.hello', 'hello nats-uni')
 
 fs.writeFileSync(path.join(pluginDir, 'readme.md'), readmeContent, 'utf8')
 fs.copyFileSync(path.join(rootDir, 'LICENSE'), path.join(pluginDir, 'LICENSE'))
+fs.copyFileSync(path.join(rootDir, 'LICENSE'), path.join(pluginDir, 'license.md'))
 fs.copyFileSync(path.join(rootDir, 'NOTICE'), path.join(pluginDir, 'NOTICE'))
 
 const uniBundleBytes = fs.statSync(path.join(jsSdkDir, 'uni.js')).size
