@@ -43,11 +43,21 @@ describe('NATS/1.0 headers (对齐 @nats-io/nats-core 3.5.0)', () => {
     expect(h.toRecord()).toEqual({ 'X-Room': ['101', '102'], 'X-User': ['alice'] })
   })
 
-  it('能正确解码 NATS 503 No Responders 状态头', () => {
+  it('能正确解码 NATS 503 No Responders 状态头，并在无 description 时编码往返保留状态码', () => {
     const raw = new TextEncoder().encode('NATS/1.0 503 No Responders\r\n\r\n')
     const decoded = decodeHeaders(raw)
     expect(decoded.code).toBe(503)
     expect(decoded.description).toBe('No Responders')
     expect(decoded.hasError).toBe(true)
+
+    const bareRaw = new TextEncoder().encode('NATS/1.0 503\r\n\r\n')
+    const bareDecoded = decodeHeaders(bareRaw)
+    expect(bareDecoded.code).toBe(503)
+    expect(bareDecoded.description).toBe('')
+    expect(bareDecoded.hasError).toBe(true)
+
+    const reEncoded = decodeHeaders(encodeHeaders(bareDecoded))
+    expect(reEncoded.code).toBe(503)
+    expect(reEncoded.hasError).toBe(true)
   })
 })

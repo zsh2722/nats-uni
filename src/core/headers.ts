@@ -124,8 +124,8 @@ export class MsgHdrsImpl implements MsgHdrs {
       return ''
     }
     let s = HEADER
-    if (this._code > 0 && this._description !== '') {
-      s += ` ${this._code} ${this._description}`
+    if (this._code > 0) {
+      s += this._description !== '' ? ` ${this._code} ${this._description}` : ` ${this._code}`
     }
     for (const [k, v] of this.headers) {
       for (let i = 0; i < v.length; i++) {
