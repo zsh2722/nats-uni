@@ -154,12 +154,64 @@ fs.copyFileSync(path.join(rootDir, 'NOTICE'), path.join(pluginDir, 'NOTICE'))
 const uniBundleBytes = fs.statSync(path.join(jsSdkDir, 'uni.js')).size
 const uniBundleKb = (uniBundleBytes / 1024).toFixed(1)
 
-const changelogContent = `## ${rootPkg.version}（2026-12-08）
+function buildUniModuleChangelog(rawChangelog, latestVersion, bundleKb) {
+  const lines = rawChangelog.split(/\r?\n/)
+  const sections = []
+  let current = null
 
-- 严格对标 \`@nats-io/nats-core@3.5.0\` 标准状态机与 API 重构，单入口产物 \`js_sdk/uni.js\` 约 ${uniBundleKb} KB，零外部运行时依赖。
-- 全面支持跨 Realm 二进制帧检测与隔离上下文安全原语，兼容微信 \`WAServiceMainContext\` 与 \`WASubContext\` 及 ES5 编译。
-- 支持 \`connect\`、\`wsconnect\`、\`subscribe\`、\`publish\`、\`request\`、\`requestMany\`、\`headers\`、\`flush\`、\`drain\`、\`status\` 多消费者扇出、零依赖自定义 NKey/JWT 签名注入、心跳保活与多节点断线重连。
-`
+  for (const line of lines) {
+    // 跳过底部引用链接行（如 [0.3.0]: https://...）
+    if (/^\[[^\]]+\]:\s*https?:\/\//.test(line)) {
+      continue
+    }
+
+    const headingMatch = line.match(/^##\s+\[([^\]]+)\](?:\s*-\s*(\d{4}-\d{2}-\d{2}))?\s*$/)
+    if (headingMatch) {
+      if (current) {
+        sections.push(current)
+      }
+      const tag = headingMatch[1].trim()
+      const date = headingMatch[2]
+      if (/^unreleased$/i.test(tag) || !date) {
+        current = null
+      } else {
+        current = {
+          version: tag,
+          date,
+          bodyLines: [],
+        }
+      }
+      continue
+    }
+
+    if (current) {
+      current.bodyLines.push(line)
+    }
+  }
+
+  if (current) {
+    sections.push(current)
+  }
+
+  if (sections.length === 0) {
+    return `## ${latestVersion}\n\n- 单入口产物 \`js_sdk/uni.js\` 约 ${bundleKb} KB，零外部运行时依赖。\n`
+  }
+
+  return sections
+    .map((sec, idx) => {
+      const trimmedBody = sec.bodyLines.join('\n').trim()
+      const sizeNote =
+        idx === 0 && sec.version === latestVersion
+          ? `\n\n- 单入口产物 \`js_sdk/uni.js\` 约 ${bundleKb} KB，零外部运行时依赖。`
+          : ''
+      return `## ${sec.version}（${sec.date}）\n\n${trimmedBody}${sizeNote}`
+    })
+    .join('\n\n')
+    .concat('\n')
+}
+
+const rootChangelog = fs.readFileSync(path.join(rootDir, 'CHANGELOG.md'), 'utf8')
+const changelogContent = buildUniModuleChangelog(rootChangelog, rootPkg.version, uniBundleKb)
 
 fs.writeFileSync(path.join(pluginDir, 'changelog.md'), changelogContent, 'utf8')
-console.log(`Built DCloud uni_module at ${pluginDir}`)
+console.log(`Built DCloud uni_module at ${pluginDir} (js_sdk/uni.js: ${uniBundleKb} KB)`)
