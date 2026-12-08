@@ -169,6 +169,7 @@ export function createWxSocketAdapter(customWx?: WxGlobalLike): SocketAdapter {
           task.close({
             ...(code !== undefined ? { code } : {}),
             ...(reason !== undefined ? { reason } : {}),
+            fail: () => {},
           })
         },
         onOpen(listener) {
