@@ -1,0 +1,29 @@
+name: 功能建议（Feature Request）
+description: 提议对标 @nats-io/nats-core 的新能力或跨端体验改进
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      description: 请描述希望解决的问题或业务场景
+    validations:
+      required: true
+  - type: dropdown
+    id: spec-alignment
+    attributes:
+      label: 是否属于 @nats-io/nats-core 官方标准能力
+      options:
+        - 是（官方已提供对应 API 或选项）
+        - 否（跨端适配或工程化增强建议）
+        - 不确定
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案与接口形态
+      description: 如有参考接口或实现思路，请一并说明
+    validations:
+      required: true

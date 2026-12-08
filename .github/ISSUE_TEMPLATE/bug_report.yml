@@ -1,0 +1,73 @@
+name: 问题反馈（Bug Report）
+description: 反馈在使用 nats-uni 时遇到的异常、兼容性问题或协议行为偏差
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈问题！请尽量提供准确的端环境与复现步骤，以便更快定位原因。
+  - type: input
+    id: sdk-version
+    attributes:
+      label: nats-uni 版本
+      description: 例如 0.3.0
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: entry
+    attributes:
+      label: 使用的入口与集成方式
+      options:
+        - nats-uni（默认自动路由入口）
+        - nats-uni/web
+        - nats-uni/uni
+        - nats-uni/wx
+        - DCloud uni_modules/zsh-nats-uni
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: 运行环境
+      options:
+        - 微信小程序（原生 / Taro）
+        - uni-app（微信小程序端）
+        - uni-app（H5 端）
+        - uni-app（App-Vue 端）
+        - 现代浏览器 / H5
+        - Node.js / Deno / Bun
+        - 其他
+    validations:
+      required: true
+  - type: input
+    id: env-details
+    attributes:
+      label: 运行时与服务端版本信息
+      description: 请填写微信基础库版本、HBuilderX/uni-app 版本、浏览器版本或 Node 版本，以及 nats-server 版本
+      placeholder: "微信基础库 3.5.x / nats-server 2.10.x"
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤与最小代码示例
+      description: 请提供可复现问题的精简代码（包含 connect 选项配置与关键调用）
+      placeholder: |
+        const nc = await connect({ servers: 'wss://...' })
+        ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected-vs-actual
+    attributes:
+      label: 期望行为与实际现象
+      description: 对比正常预期结果与实际报错/异常表现，并附上完整报错堆栈或 status() 事件日志
+    validations:
+      required: true
+  - type: checkboxes
+    id: sanitize-confirm
+    attributes:
+      label: 提交前脱敏确认
+      options:
+        - label: 我已确认移除或替换了所有真实 token、密码、JWT、NKey seed、.creds 与内网域名
+          required: true

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安全漏洞私密上报（Security Advisory）
+    url: https://github.com/zsh2722/nats-uni/security/advisories/new
+    about: 如发现鉴权、协议解析或凭证泄露等安全漏洞，请勿公开提交 Issue，点击此处私密上报。
