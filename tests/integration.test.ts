@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { concatBytes, decodeUtf8, encodeUtf8, toExactArrayBuffer } from '../src/core/binary'
-import { connectWithAdapter } from '../src/core/connection'
-import { NoRespondersError } from '../src/core/errors'
+import { NoRespondersError, RequestError } from '../src/core/errors'
 import { headers } from '../src/core/headers'
+import { concatBytes, decodeUtf8, encodeUtf8, toExactArrayBuffer } from '../src/core/runtime'
 import type {
   SocketAdapter,
   SocketCloseEvent,
@@ -10,6 +9,7 @@ import type {
   SocketOpenEvent,
   SocketTaskLike,
 } from '../src/core/types'
+import { connectWithAdapter } from '../src/core/ws_connect'
 
 function matchSubject(pattern: string, subject: string): boolean {
   if (pattern === subject) return true
@@ -90,7 +90,13 @@ function createInMemoryNatsServerAdapter() {
               const resp = encodeUtf8(`echo:${decodeUtf8(rawBody)}`)
               for (const [sid, pat] of subs.entries()) {
                 if (matchSubject(pat, reply)) {
-                  emitBytes(concatBytes(encodeUtf8(`MSG ${reply} ${sid} ${resp.byteLength}\r\n`), resp, encodeUtf8('\r\n')))
+                  emitBytes(
+                    concatBytes(
+                      encodeUtf8(`MSG ${reply} ${sid} ${resp.byteLength}\r\n`),
+                      resp,
+                      encodeUtf8('\r\n')
+                    )
+                  )
                 }
               }
             }
@@ -101,7 +107,9 @@ function createInMemoryNatsServerAdapter() {
                 if (matchSubject(pat, reply)) {
                   emitBytes(
                     concatBytes(
-                      encodeUtf8(`HMSG ${reply} ${sid} ${noRespHdr.byteLength} ${noRespHdr.byteLength}\r\n`),
+                      encodeUtf8(
+                        `HMSG ${reply} ${sid} ${noRespHdr.byteLength} ${noRespHdr.byteLength}\r\n`
+                      ),
                       noRespHdr,
                       encodeUtf8('\r\n')
                     )
@@ -241,16 +249,20 @@ describe('NATS Core 端到端协议集成测试', () => {
     nc.publish('room.101.status', 'playing', { headers: hdrs })
     await nc.flush()
 
-    // 验证 503 NoRespondersError
-    await expect(nc.request('missing.service', 'hello', { timeout: 1000 })).rejects.toThrowError(
-      NoRespondersError
-    )
+    // 对齐 @nats-io/nats-core 3.5.0：503 返回 RequestError 且 err.isNoResponders() === true，cause 为 NoRespondersError
+    let capturedErr: unknown
+    try {
+      await nc.request('missing.service', 'hello', { timeout: 1000 })
+    } catch (err) {
+      capturedErr = err
+    }
+    expect(capturedErr).toBeInstanceOf(RequestError)
+    expect((capturedErr as RequestError).isNoResponders()).toBe(true)
+    expect((capturedErr as RequestError).cause).toBeInstanceOf(NoRespondersError)
 
-    // 验证 request-reply
     const replyMsg = await nc.request('echo.service', 'ping-ktv', { timeout: 2000 })
     expect(replyMsg.string()).toBe('echo:ping-ktv')
 
-    // 模拟网络意外断开，验证自动重连及自动恢复订阅
     server.dropActiveSocket()
     await new Promise((r) => setTimeout(r, 80))
     expect(server.connectCount).toBe(2)

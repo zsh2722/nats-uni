@@ -1,21 +1,39 @@
 import { describe, expect, it } from 'vitest'
-import { decodeUtf8, encodeUtf8 } from '../src/core/binary'
 import { ProtocolError } from '../src/core/errors'
-import { NatsParser, type ParsedMsgArgs } from '../src/core/parser'
+import { Kind, type MsgArg, Parser, type ParserEvent } from '../src/core/parser'
+import { decodeUtf8, encodeUtf8 } from '../src/core/runtime'
 
-describe('NatsParser 字节级线协议解析器', () => {
+describe('Parser 字节级线协议解析器', () => {
   it('逐字节拆包喂入也能正确解析 INFO/MSG/HMSG/PING/PONG/+OK/-ERR', () => {
     const events: string[] = []
-    const msgs: Array<{ args: ParsedMsgArgs; header: string; body: string }> = []
+    const msgs: Array<{ args: MsgArg; header: string; body: string }> = []
 
-    const parser = new NatsParser({
-      onInfo: (json) => events.push(`INFO:${json}`),
-      onOk: () => events.push('+OK'),
-      onErr: (msg) => events.push(`-ERR:${msg}`),
-      onPing: () => events.push('PING'),
-      onPong: () => events.push('PONG'),
-      onMsg: (args, hdr, body) => {
-        msgs.push({ args, header: decodeUtf8(hdr), body: decodeUtf8(body) })
+    const parser = new Parser({
+      push(e: ParserEvent) {
+        switch (e.kind) {
+          case Kind.INFO:
+            events.push(`INFO:${decodeUtf8(e.data)}`)
+            break
+          case Kind.OK:
+            events.push('+OK')
+            break
+          case Kind.ERR:
+            events.push(`-ERR:${decodeUtf8(e.data)}`)
+            break
+          case Kind.PING:
+            events.push('PING')
+            break
+          case Kind.PONG:
+            events.push('PONG')
+            break
+          case Kind.MSG: {
+            const hdr = e.msg.hdr > -1 ? decodeUtf8(e.data.subarray(0, e.msg.hdr)) : ''
+            const body =
+              e.msg.hdr > -1 ? decodeUtf8(e.data.subarray(e.msg.hdr)) : decodeUtf8(e.data)
+            msgs.push({ args: e.msg, header: hdr, body })
+            break
+          }
+        }
       },
     })
 
@@ -36,7 +54,6 @@ describe('NatsParser 字节级线协议解析器', () => {
       ].join('')
     )
 
-    // 逐字节输入，最严格考验多字节 UTF-8 跨包和状态机恢复
     for (let i = 0; i < stream.byteLength; i++) {
       parser.parse(stream.subarray(i, i + 1))
     }
@@ -46,36 +63,48 @@ describe('NatsParser 字节级线协议解析器', () => {
       '+OK',
       'PING',
       'PONG',
-      '-ERR:Authorization Violation',
+      "-ERR:'Authorization Violation'",
     ])
     expect(msgs).toHaveLength(2)
-    expect(msgs[0]).toEqual({
-      args: { subject: 'room.1', sid: 7, reply: 'reply.1', headerBytes: 0, totalBytes: bodyBytes.byteLength },
-      header: '',
-      body: bodyText,
+    expect(decodeUtf8(msgs[0]!.args.subject)).toBe('room.1')
+    expect(msgs[0]!.args.sid).toBe(7)
+    expect(decodeUtf8(msgs[0]!.args.reply!)).toBe('reply.1')
+    expect(msgs[0]!.args.hdr).toBe(-1)
+    expect(msgs[0]!.body).toBe(bodyText)
+
+    expect(decodeUtf8(msgs[1]!.args.subject)).toBe('room.2')
+    expect(msgs[1]!.args.sid).toBe(8)
+    expect(msgs[1]!.args.reply).toBeUndefined()
+    expect(msgs[1]!.header).toBe(hdrText)
+    expect(msgs[1]!.body).toBe(bodyText)
+  })
+
+  it('支持超过 64KB 的大型集群 INFO 控制行', () => {
+    const bigInfoPayload = JSON.stringify({
+      server_id: 'BIG',
+      version: '2.15.3',
+      go: '1.22',
+      host: '0.0.0.0',
+      port: 8443,
+      max_payload: 1048576,
+      connect_urls: Array.from({ length: 4000 }, (_, i) => `10.0.${i % 255}.${(i + 1) % 255}:8443`),
     })
-    expect(msgs[1]).toEqual({
-      args: {
-        subject: 'room.2',
-        sid: 8,
-        reply: undefined,
-        headerBytes: hdrBytes.byteLength,
-        totalBytes: hdrBytes.byteLength + bodyBytes.byteLength,
+    expect(bigInfoPayload.length).toBeGreaterThan(64 * 1024)
+
+    let receivedInfo = ''
+    const parser = new Parser({
+      push(e) {
+        if (e.kind === Kind.INFO) {
+          receivedInfo = decodeUtf8(e.data)
+        }
       },
-      header: hdrText,
-      body: bodyText,
     })
+    parser.parse(encodeUtf8(`INFO ${bigInfoPayload}\r\n`))
+    expect(receivedInfo).toBe(bigInfoPayload)
   })
 
   it('非法负载终结符抛出 ProtocolError', () => {
-    const parser = new NatsParser({
-      onInfo: () => {},
-      onOk: () => {},
-      onErr: () => {},
-      onPing: () => {},
-      onPong: () => {},
-      onMsg: () => {},
-    })
+    const parser = new Parser({ push: () => {} })
     expect(() => parser.parse(encodeUtf8('MSG a 1 3\r\nabcXX'))).toThrowError(ProtocolError)
   })
 })

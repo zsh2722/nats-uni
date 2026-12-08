@@ -1,24 +1,37 @@
-import { concatBytes, decodeUtf8, Empty } from './binary'
+import { DataBuffer } from './databuffer'
 import { ProtocolError } from './errors'
+import { decodeUtf8, Empty, encodeUtf8 } from './runtime'
 
-export interface ParsedMsgArgs {
-  subject: string
-  sid: number
-  reply?: string
-  headerBytes: number
-  totalBytes: number
+export const enum Kind {
+  OK = 0,
+  ERR = 1,
+  MSG = 2,
+  INFO = 3,
+  PING = 4,
+  PONG = 5,
 }
+
+export interface MsgArg {
+  subject: Uint8Array
+  sid: number
+  reply?: Uint8Array
+  hdr: number
+  size: number
+}
+
+export type ParserEvent =
+  | { kind: Kind.OK }
+  | { kind: Kind.PING }
+  | { kind: Kind.PONG }
+  | { kind: Kind.ERR; data: Uint8Array }
+  | { kind: Kind.INFO; data: Uint8Array }
+  | { kind: Kind.MSG; msg: MsgArg; data: Uint8Array }
 
 export interface ParserDispatcher {
-  onInfo(rawJson: string): void
-  onOk(): void
-  onErr(message: string): void
-  onPing(): void
-  onPong(): void
-  onMsg(args: ParsedMsgArgs, headerData: Uint8Array, payload: Uint8Array): void
+  push(e: ParserEvent): void
 }
 
-const MAX_CONTROL_LINE_BYTES = 32 * 1024
+const MAX_CONTROL_LINE_BYTES = 4 * 1024 * 1024
 
 const enum ParseState {
   ControlLine = 0,
@@ -26,14 +39,14 @@ const enum ParseState {
 }
 
 /**
- * 字节级 NATS 线协议状态机解析器：
- * 严格按 CRLF 与声明字节长度切片，确保半包、粘包及多字节 UTF-8 跨帧传输 100% 精确。
+ * 字节级 NATS 线协议增量状态机解析器：
+ * 严格按 CRLF 与声明字节长度切片，确保半包、粘包及多字节 UTF-8 跨帧传输 100% 精确，且大 INFO 帧不会被误拦截。
  */
-export class NatsParser {
+export class Parser {
   private buffer: Uint8Array = Empty
   private offset = 0
   private state: ParseState = ParseState.ControlLine
-  private pendingMsg: ParsedMsgArgs | null = null
+  private pendingMsg: MsgArg | null = null
   private readonly dispatcher: ParserDispatcher
 
   constructor(dispatcher: ParserDispatcher) {
@@ -55,7 +68,7 @@ export class NatsParser {
       this.offset = 0
     } else {
       const remaining = this.buffer.subarray(this.offset)
-      this.buffer = concatBytes(remaining, chunk)
+      this.buffer = DataBuffer.concat(remaining, chunk)
       this.offset = 0
     }
 
@@ -68,32 +81,26 @@ export class NatsParser {
           }
           break
         }
-        const line = decodeUtf8(this.buffer.subarray(this.offset, crlfIdx))
+        const lineBytes = this.buffer.subarray(this.offset, crlfIdx)
         this.offset = crlfIdx + 2
-        this.processControlLine(line)
+        this.processControlLine(lineBytes)
       } else {
         const args = this.pendingMsg!
-        const needed = args.totalBytes + 2
+        const needed = args.size + 2
         if (this.buffer.byteLength - this.offset < needed) {
           break
         }
-        const payloadEnd = this.offset + args.totalBytes
+        const payloadEnd = this.offset + args.size
         if (this.buffer[payloadEnd] !== 13 || this.buffer[payloadEnd + 1] !== 10) {
           throw new ProtocolError('invalid NATS payload terminator')
         }
-        const headerData =
-          args.headerBytes > 0
-            ? this.buffer.slice(this.offset, this.offset + args.headerBytes)
-            : Empty
-        const payload =
-          args.totalBytes > args.headerBytes
-            ? this.buffer.slice(this.offset + args.headerBytes, payloadEnd)
-            : Empty
+        const data =
+          args.size > 0 ? this.buffer.slice(this.offset, payloadEnd) : Empty
 
         this.offset = payloadEnd + 2
         this.state = ParseState.ControlLine
         this.pendingMsg = null
-        this.dispatcher.onMsg(args, headerData, payload)
+        this.dispatcher.push({ kind: Kind.MSG, msg: args, data })
       }
     }
 
@@ -117,7 +124,8 @@ export class NatsParser {
     return -1
   }
 
-  private processControlLine(line: string): void {
+  private processControlLine(lineBytes: Uint8Array): void {
+    const line = decodeUtf8(lineBytes)
     const upperPrefix = line.slice(0, 5).toUpperCase()
     if (upperPrefix.startsWith('MSG ')) {
       this.parseMsgHeader(line, false)
@@ -128,28 +136,29 @@ export class NatsParser {
       return
     }
     if (upperPrefix === 'PING' && line.length === 4) {
-      this.dispatcher.onPing()
+      this.dispatcher.push({ kind: Kind.PING })
       return
     }
     if (upperPrefix === 'PONG' && line.length === 4) {
-      this.dispatcher.onPong()
+      this.dispatcher.push({ kind: Kind.PONG })
       return
     }
     if (upperPrefix === '+OK' && line.length === 3) {
-      this.dispatcher.onOk()
+      this.dispatcher.push({ kind: Kind.OK })
       return
     }
     if (upperPrefix === '-ERR ') {
-      const rawMsg = line.slice(5).trim()
-      const unwrapped =
-        rawMsg.startsWith("'") && rawMsg.endsWith("'") && rawMsg.length >= 2
-          ? rawMsg.slice(1, -1)
-          : rawMsg
-      this.dispatcher.onErr(unwrapped)
+      this.dispatcher.push({
+        kind: Kind.ERR,
+        data: encodeUtf8(line.slice(5).trim()),
+      })
       return
     }
     if (upperPrefix === 'INFO ') {
-      this.dispatcher.onInfo(line.slice(5).trim())
+      this.dispatcher.push({
+        kind: Kind.INFO,
+        data: encodeUtf8(line.slice(5).trim()),
+      })
       return
     }
     throw new ProtocolError(`unexpected NATS protocol line: ${line}`)
@@ -163,9 +172,9 @@ export class NatsParser {
       if (parts.length !== 5 && parts.length !== 6) {
         throw new ProtocolError(`malformed HMSG line: ${line}`)
       }
-      const subject = parts[1]!
+      const subject = encodeUtf8(parts[1]!)
       const sid = Number(parts[2])
-      const reply = parts.length === 6 ? parts[3] : undefined
+      const reply = parts.length === 6 ? encodeUtf8(parts[3]!) : undefined
       const headerBytes = Number(parts.length === 6 ? parts[4] : parts[3])
       const totalBytes = Number(parts.length === 6 ? parts[5] : parts[4])
       if (
@@ -177,20 +186,32 @@ export class NatsParser {
       ) {
         throw new ProtocolError(`invalid HMSG byte lengths: ${line}`)
       }
-      this.pendingMsg = { subject, sid, reply, headerBytes, totalBytes }
+      this.pendingMsg = {
+        subject,
+        sid,
+        reply,
+        hdr: headerBytes,
+        size: totalBytes,
+      }
       this.state = ParseState.Payload
     } else {
       if (parts.length !== 4 && parts.length !== 5) {
         throw new ProtocolError(`malformed MSG line: ${line}`)
       }
-      const subject = parts[1]!
+      const subject = encodeUtf8(parts[1]!)
       const sid = Number(parts[2])
-      const reply = parts.length === 5 ? parts[3] : undefined
+      const reply = parts.length === 5 ? encodeUtf8(parts[3]!) : undefined
       const totalBytes = Number(parts.length === 5 ? parts[4] : parts[3])
       if (!Number.isInteger(sid) || !Number.isInteger(totalBytes) || totalBytes < 0) {
         throw new ProtocolError(`invalid MSG byte length: ${line}`)
       }
-      this.pendingMsg = { subject, sid, reply, headerBytes: 0, totalBytes }
+      this.pendingMsg = {
+        subject,
+        sid,
+        reply,
+        hdr: -1,
+        size: totalBytes,
+      }
       this.state = ParseState.Payload
     }
   }
