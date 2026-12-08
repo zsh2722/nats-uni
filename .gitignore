@@ -1,5 +1,6 @@
 node_modules/
 dist/
+release/
 coverage/
 uni_modules/
 .DS_Store
