@@ -191,9 +191,30 @@ describe('微信小程序双 Realm 严格沙箱产物级实测', () => {
       },
     }
 
+    let textEncoderInitCount = 0
+    let textDecoderInitCount = 0
+    class CountingTextEncoder {
+      private readonly inner = new TextEncoder()
+      constructor() {
+        textEncoderInitCount += 1
+      }
+      encode(s: string) {
+        return this.inner.encode(s)
+      }
+    }
+    class CountingTextDecoder {
+      private readonly inner = new TextDecoder()
+      constructor() {
+        textDecoderInitCount += 1
+      }
+      decode(b: Uint8Array) {
+        return this.inner.decode(b)
+      }
+    }
+
     const sandboxGlobal: Record<string, unknown> = {
-      TextEncoder,
-      TextDecoder,
+      TextEncoder: CountingTextEncoder,
+      TextDecoder: CountingTextDecoder,
       Uint8Array,
       Uint16Array,
       Uint32Array,
@@ -256,6 +277,8 @@ describe('微信小程序双 Realm 严格沙箱产物级实测', () => {
     ) => void
 
     runner(mod, mod.exports, uniLexical, wxLexical)
+    expect(textEncoderInitCount).toBe(0)
+    expect(textDecoderInitCount).toBe(0)
 
     const natsUni = mod.exports as {
       connect: (opts: Record<string, unknown>) => Promise<{
@@ -295,5 +318,62 @@ describe('微信小程序双 Realm 严格沙箱产物级实测', () => {
 
     await nc.drain()
     expect(nc.isClosed()).toBe(true)
+  })
+
+  it('dist/index.cjs 在 TextEncoder/TextDecoder 构造抛错时自动降级到纯 JS UTF-8 编解码', () => {
+    if (!fs.existsSync(distCjsPath)) {
+      throw new Error(`Missing build output at ${distCjsPath}. Run "npm run build" before testing.`)
+    }
+    const bundleCode = fs.readFileSync(distCjsPath, 'utf8')
+    const ThrowingEncoder = function () {
+      throw new Error('TextEncoder disabled')
+    }
+    const ThrowingDecoder = function () {
+      throw new Error('TextDecoder disabled')
+    }
+    const mod = { exports: {} as Record<string, unknown> }
+    const wrapped = `
+      (function(module, exports, URL, AbortController, queueMicrotask, WebSocket, window, document, process, Buffer, BigInt, globalThis) {
+        ${bundleCode}
+      })
+    `
+    const ctx = vm.createContext({
+      TextEncoder: ThrowingEncoder,
+      TextDecoder: ThrowingDecoder,
+      Uint8Array,
+      ArrayBuffer,
+      Promise,
+      Error,
+      TypeError,
+      Object,
+      Array,
+      Map,
+      Set,
+      Symbol,
+      Number,
+      String,
+      Boolean,
+      Math,
+      JSON,
+      Date,
+      RegExp,
+      console,
+      setTimeout,
+      clearTimeout,
+      parseInt,
+      isNaN,
+      isFinite,
+      decodeURIComponent,
+    })
+    const runner = vm.runInContext(wrapped, ctx) as (m: typeof mod, e: typeof mod.exports) => void
+    runner(mod, mod.exports)
+
+    const api = mod.exports as {
+      encodeUtf8: (s: string) => Uint8Array
+      decodeUtf8: (b: Uint8Array) => string
+    }
+    const sample = '你好nats-uni🎤'
+    const encoded = api.encodeUtf8(sample)
+    expect(api.decodeUtf8(encoded)).toBe(sample)
   })
 })
