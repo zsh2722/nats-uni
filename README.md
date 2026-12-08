@@ -1,6 +1,11 @@
 # nats-uni
 
-[中文文档](./README.zh-CN.md)
+[![CI](https://github.com/zsh2722/nats-uni/actions/workflows/ci.yml/badge.svg)](https://github.com/zsh2722/nats-uni/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/nats-uni)](https://www.npmjs.com/package/nats-uni)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](./package.json)
+
+[中文文档](./README.zh-CN.md) · [Changelog](./CHANGELOG.md) · [Contributing](./CONTRIBUTING.md) · [Security](./SECURITY.md)
 
 **Zero-runtime-dependency**, standard NATS Core client SDK for **H5 (Web)**, **uni-app**, and **WeChat Mini Programs**, designed and implemented strictly against the official stable **`@nats-io/nats-core@3.5.0`** specification and the NATS wire protocol.
 
@@ -237,8 +242,8 @@ npm test
 NATS_E2E_URL=wss://demo.nats.io:8443 npm run test:e2e
 ```
 
-## License
+## License & Community
 
-[Apache-2.0](./LICENSE) · [NOTICE](./NOTICE)
+[Apache-2.0](./LICENSE) · [NOTICE](./NOTICE) · [Changelog](./CHANGELOG.md) · [Contributing](./CONTRIBUTING.md) · [Security Policy](./SECURITY.md) · [Code of Conduct](./CODE_OF_CONDUCT.md)
 
 The public API contracts, error classifications, status event semantics, and protocol state machine architecture of `nats-uni` are designed and adapted with reference to `@nats-io/nats-core` by [The NATS Authors](https://github.com/nats-io/nats.js) (Apache-2.0 License). `nats-uni` is an independent third-party open-source project and is not affiliated with, endorsed by, or sponsored by NATS, CNCF, or The Linux Foundation.

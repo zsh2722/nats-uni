@@ -1,6 +1,11 @@
 # nats-uni
 
-[English](./README.md)
+[![CI](https://github.com/zsh2722/nats-uni/actions/workflows/ci.yml/badge.svg)](https://github.com/zsh2722/nats-uni/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/nats-uni)](https://www.npmjs.com/package/nats-uni)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](./package.json)
+
+[English](./README.md) · [更新日志](./CHANGELOG.md) · [贡献指南](./CONTRIBUTING.md) · [安全政策](./SECURITY.md)
 
 面向 **H5 (Web)**、**uni-app** 与 **微信小程序** 的**零外部运行时依赖标准 NATS Core 客户端 SDK**，严格对标官方稳定版 **`@nats-io/nats-core@3.5.0`** 与 NATS 官方线协议规范设计实现。
 
@@ -262,8 +267,8 @@ npm test
 NATS_E2E_URL=wss://demo.nats.io:8443 npm run test:e2e
 ```
 
-## License
+## 开源协议与社区文档
 
-[Apache-2.0](./LICENSE) · [NOTICE](./NOTICE)
+[Apache-2.0](./LICENSE) · [NOTICE](./NOTICE) · [更新日志](./CHANGELOG.md) · [贡献指南](./CONTRIBUTING.md) · [安全政策](./SECURITY.md) · [行为准则](./CODE_OF_CONDUCT.md)
 
 本项目的设计契约、错误分类、状态事件语义及协议状态机架构参考并适配自 [The NATS Authors](https://github.com/nats-io/nats.js) 发布的 `@nats-io/nats-core`（Apache-2.0 许可证）。`nats-uni` 为独立第三方开源实现，与 NATS、CNCF 或 The Linux Foundation 无官方隶属或背书关系。
