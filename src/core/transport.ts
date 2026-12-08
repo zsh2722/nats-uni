@@ -1,11 +1,10 @@
 import { DataBuffer } from './databuffer'
 import { ConnectionError } from './errors'
 import { checkOptions } from './options'
-import { decodeUtf8, encodeUtf8, toExactArrayBuffer, toUint8Array } from './runtime'
+import { decodeUtf8, toExactArrayBuffer, toUint8Array } from './runtime'
 import type {
   ConnectionOptions,
   Deferred,
-  Delay,
   DnsResolveFn,
   Server,
   ServerInfo,
@@ -22,7 +21,7 @@ import { SDK_LANG, SDK_VERSION } from './version'
 
 export const CR_LF = '\r\n'
 export const CR_LF_LEN = 2
-export const CRLF = encodeUtf8(CR_LF)
+export const CRLF = new Uint8Array([13, 10])
 export const CR = 13
 export const LF = 10
 
@@ -136,7 +135,6 @@ export class SocketAdapterTransport implements Transport {
   private socketClosed = false
   private closeIssued = false
   private peeked = false
-  private drainWait: Delay | undefined
   private yields: Uint8Array[] = []
   private signal: Deferred<void> = deferred<void>()
   private readonly closedNotification: Deferred<void | Error> = deferred<void | Error>()
@@ -274,12 +272,14 @@ export class SocketAdapterTransport implements Transport {
     task.onError((evt) => {
       if (this.done) return
       const detail = evt.message || evt.errMsg || 'WebSocket error'
-      const err = evt.error instanceof Error ? evt.error : new ConnectionError(detail)
+      const err =
+        evt.error instanceof Error && evt.error.message
+          ? evt.error
+          : new ConnectionError(detail, evt.error !== undefined ? { cause: evt.error } : undefined)
       if (!this.connected) {
         ok.reject(err)
-      } else {
-        void this._closed(err)
       }
+      void this._closed(err)
       this.cleanup()
     })
 
@@ -297,7 +297,6 @@ export class SocketAdapterTransport implements Transport {
   }
 
   private cleanup(): void {
-    this.drainWait?.cancel()
     if (!this.socketClosed) {
       this.socketClosed = true
       this.signal.resolve()
@@ -387,28 +386,14 @@ export class SocketAdapterTransport implements Transport {
       const yields = this.yields
       this.yields = []
       for (let i = 0; i < yields.length; i++) {
-        if (this.done && i > 0) {
-          return
-        }
         yield yields[i]!
       }
-      if (this.done) {
+      if (this.done && this.yields.length === 0) {
         return
       }
       if (this.yields.length === 0) {
         this.signal = deferred<void>()
       }
     }
-  }
-}
-
-export function createTransportFactory(
-  adapter: SocketAdapter,
-  options: UniNatsConnectionOptions = {}
-): TransportFactory {
-  const bareTls = options.wssOnly !== null
-  return {
-    defaultPort: bareTls ? 443 : 80,
-    factory: () => new SocketAdapterTransport(adapter),
   }
 }
