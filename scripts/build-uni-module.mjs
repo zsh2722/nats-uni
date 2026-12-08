@@ -138,10 +138,17 @@ nc.publish('demo.hello', 'hello nats-uni')
 - NATS 服务端需启用 \`websocket\` 监听（\`wss://\`，微信小程序需配置 socket 合法域名）。
 - WebSocket 传输不支持客户端 \`tls\` 配置；不支持 \`uni-app x\` (UTS)。
 
+## 开源协议与声明
+
+- 本插件基于 **Apache-2.0** 协议开源，详见插件目录下的 \`LICENSE\` 与 \`NOTICE\`。
+- \`${pluginId}\` / \`nats-uni\` 是独立的第三方社区开源项目，与 NATS、CNCF 或 The Linux Foundation 无官方隶属或背书关系；NATS 是 The Linux Foundation 的注册商标。
+
 开源仓库：https://github.com/zsh2722/nats-uni
 `
 
 fs.writeFileSync(path.join(pluginDir, 'readme.md'), readmeContent, 'utf8')
+fs.copyFileSync(path.join(rootDir, 'LICENSE'), path.join(pluginDir, 'LICENSE'))
+fs.copyFileSync(path.join(rootDir, 'NOTICE'), path.join(pluginDir, 'NOTICE'))
 
 const uniBundleBytes = fs.statSync(path.join(jsSdkDir, 'uni.js')).size
 const uniBundleKb = (uniBundleBytes / 1024).toFixed(1)

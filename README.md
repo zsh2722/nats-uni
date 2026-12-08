@@ -4,6 +4,8 @@
 
 **Zero-runtime-dependency**, standard NATS Core client SDK for **H5 (Web)**, **uni-app**, and **WeChat Mini Programs**, designed and implemented strictly against the official stable **`@nats-io/nats-core@3.5.0`** specification and the NATS wire protocol.
 
+> **Independent Project & Trademark Notice**: `nats-uni` is an independent third-party community open-source project and is not affiliated with, endorsed by, or sponsored by NATS, CNCF, or The Linux Foundation. NATS is a registered trademark of The Linux Foundation.
+
 ---
 
 ## 1. Purpose & Scope (What This Library Does)
@@ -61,11 +63,11 @@ Real-world testing inside WeChat Mini Program runtimes revealed four hard platfo
 
 Key internal mechanisms:
 
-1. **Incremental Byte-Level Protocol State Machine ([parser.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/parser.ts))**: Consumes binary chunks byte-by-byte across `ControlLine` and `Payload` states using exact CRLF and byte-length boundaries—immune to half-frames, coalesced frames, multi-byte UTF-8 boundary splits, and large cluster `INFO` lines (> 64 KB).
-2. **Cross-Realm Safe Binary & Sandbox Primitives ([runtime.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/runtime.ts), [url.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/url.ts))**: Identifies buffers via `Object.prototype.toString` and `ArrayBuffer.isView`, slices outbound frames via exact `byteOffset`/`byteLength`, guards global lookups via `getGlobalObject()`, schedules microtasks via resolved Promises, provides `MiniAbortController` fallback, parses URLs/userinfo purely via RFC 3986 regex, and lazily initializes `TextEncoder`/`TextDecoder` with a full pure-JS UTF-8 fallback.
-3. **Zero-`BigInt` 22-Char NUID & Async Entropy Pool ([nuid.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/nuid.ts))**: Splits $62^{10}$ into 32-bit high/low integers (`MAX_HI = 195414611`, `MAX_LO = 2462778368`), pre-warms entropy once from `wx.getRandomValues` on WeChat Mini Programs, and refreshes weak prefixes automatically when cryptographic entropy arrives.
-4. **Resilient State Machine ([protocol.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/protocol.ts), [servers.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/servers.ts), [heartbeats.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/heartbeats.ts))**: Coalesces outbound commands in `DataBuffer` while preserving queued `PUB`/`HPUB` frames across reconnects; resets per-session `pongs`, `parser`, and pending async auth aborts on each dial attempt; isolates non-fatal `PermissionViolationError` to the offending subscription/request; runs two-phase `drain()` so `msg.respond()` works while in-flight handlers finish; fans out `status()` per consumer with zero idle queue growth; and treats async `task.send` failures as disconnects.
-5. **Zero-Dependency Signer Injection ([authenticator.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/authenticator.ts))**: Supports `NKeySigner` (sync/async custom signing via WebCrypto, hardware keys, or backend endpoints with pure-JS `base64UrlEncode`) and `NKeySeedProvider` (duck-typed for `@nats-io/nkeys` when parsing raw seeds or `.creds` files), plus official `authenticatorPending` diagnostic status emission if an async authenticator exceeds server `auth_timeout`.
+1. **Incremental Byte-Level Protocol State Machine ([parser.ts](./src/core/parser.ts))**: Consumes binary chunks byte-by-byte across `ControlLine` and `Payload` states using exact CRLF and byte-length boundaries—immune to half-frames, coalesced frames, multi-byte UTF-8 boundary splits, and large cluster `INFO` lines (> 64 KB).
+2. **Cross-Realm Safe Binary & Sandbox Primitives ([runtime.ts](./src/core/runtime.ts), [url.ts](./src/core/url.ts))**: Identifies buffers via `Object.prototype.toString` and `ArrayBuffer.isView`, slices outbound frames via exact `byteOffset`/`byteLength`, guards global lookups via `getGlobalObject()`, schedules microtasks via resolved Promises, provides `MiniAbortController` fallback, parses URLs/userinfo purely via RFC 3986 regex, and lazily initializes `TextEncoder`/`TextDecoder` with a full pure-JS UTF-8 fallback.
+3. **Zero-`BigInt` 22-Char NUID & Async Entropy Pool ([nuid.ts](./src/core/nuid.ts))**: Splits $62^{10}$ into 32-bit high/low integers (`MAX_HI = 195414611`, `MAX_LO = 2462778368`), pre-warms entropy once from `wx.getRandomValues` on WeChat Mini Programs, and refreshes weak prefixes automatically when cryptographic entropy arrives.
+4. **Resilient State Machine ([protocol.ts](./src/core/protocol.ts), [servers.ts](./src/core/servers.ts), [heartbeats.ts](./src/core/heartbeats.ts))**: Coalesces outbound commands in `DataBuffer` while preserving queued `PUB`/`HPUB` frames across reconnects; resets per-session `pongs`, `parser`, and pending async auth aborts on each dial attempt; isolates non-fatal `PermissionViolationError` to the offending subscription/request; runs two-phase `drain()` so `msg.respond()` works while in-flight handlers finish; fans out `status()` per consumer with zero idle queue growth; and treats async `task.send` failures as disconnects.
+5. **Zero-Dependency Signer Injection ([authenticator.ts](./src/core/authenticator.ts))**: Supports `NKeySigner` (sync/async custom signing via WebCrypto, hardware keys, or backend endpoints with pure-JS `base64UrlEncode`) and `NKeySeedProvider` (duck-typed for `@nats-io/nkeys` when parsing raw seeds or `.creds` files), plus official `authenticatorPending` diagnostic status emission if an async authenticator exceeds server `auth_timeout`.
 
 ---
 
@@ -237,4 +239,6 @@ NATS_E2E_URL=wss://demo.nats.io:8443 npm run test:e2e
 
 ## License
 
-[MIT](./LICENSE)
+[Apache-2.0](./LICENSE) · [NOTICE](./NOTICE)
+
+The public API contracts, error classifications, status event semantics, and protocol state machine architecture of `nats-uni` are designed and adapted with reference to `@nats-io/nats-core` by [The NATS Authors](https://github.com/nats-io/nats.js) (Apache-2.0 License). `nats-uni` is an independent third-party open-source project and is not affiliated with, endorsed by, or sponsored by NATS, CNCF, or The Linux Foundation.

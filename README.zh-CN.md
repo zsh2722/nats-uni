@@ -4,6 +4,8 @@
 
 面向 **H5 (Web)**、**uni-app** 与 **微信小程序** 的**零外部运行时依赖标准 NATS Core 客户端 SDK**，严格对标官方稳定版 **`@nats-io/nats-core@3.5.0`** 与 NATS 官方线协议规范设计实现。
 
+> **独立项目与商标声明**：`nats-uni` 是独立的第三方社区开源项目，与 NATS、CNCF 或 The Linux Foundation 无官方隶属、赞助或背书关系；NATS 是 The Linux Foundation 的注册商标。
+
 ---
 
 ## 一、这个库是做什么的（定位与用途）
@@ -63,26 +65,26 @@
 
 关键核心原理如下：
 
-1. **增量字节级协议解析（[parser.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/parser.ts)）**
+1. **增量字节级协议解析（[parser.ts](./src/core/parser.ts)）**
    - 使用字节偏移与状态枚举（`ControlLine` / `Payload`）增量消费 WebSocket 二进制帧。
    - 严格按照 `CRLF`（`\r\n`）和消息头声明的字节数切割 `MSG` / `HMSG` 负载，免疫任意半包、粘包及多字节 UTF-8（中文/Emoji）跨帧拆分，并支持超 64KB 的大型集群 `INFO` 帧。
 
-2. **跨 Realm 安全二进制与零黑魔法原语（[runtime.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/runtime.ts)、[url.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/url.ts)）**
+2. **跨 Realm 安全二进制与零黑魔法原语（[runtime.ts](./src/core/runtime.ts)、[url.ts](./src/core/url.ts)）**
    - 统一通过 `Object.prototype.toString` 与 `ArrayBuffer.isView` 检测跨上下文 `ArrayBuffer`/`Uint8Array`，写出前通过 `toExactArrayBuffer` 按 `byteOffset`/`byteLength` 精确切片。
    - 使用 `getGlobalObject()` 依次检查 `typeof globalThis !== 'undefined'` 等全局引用，以 `Promise.resolve().then` 替代 `queueMicrotask`，内置 `MiniAbortController` 兜底，纯 RFC 3986 正则实现 `wsUrlParseFn` / `hostPort` / 内嵌凭据提取，懒初始化 `TextEncoder`/`TextDecoder` 并附完整纯 JS UTF-8 编解码兜底。
 
-3. **无 `BigInt` 高低 32 位拆分 NUID 与异步熵池（[nuid.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/nuid.ts)）**
+3. **无 `BigInt` 高低 32 位拆分 NUID 与异步熵池（[nuid.ts](./src/core/nuid.ts)）**
    - 将 $62^{10}$ 拆分为 `MAX_HI = 195414611` 与 `MAX_LO = 2462778368` 双 32 位整数算术，生成完全符合 Go `nats-io/nuid` 标准的 22 位 Base62 ID，彻底零 `BigInt` 与零 `**`。
    - 微信小程序端首次建连时自动检测并在熵池不足 64 字节时通过 `wx.getRandomValues` 预热；若全局 `nuid` 早期曾用弱随机初始化，注入真随机熵后自动刷新前缀。
 
-4. **多节点轮询、微任务合包与可靠状态机（[protocol.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/protocol.ts)、[servers.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/servers.ts)、[heartbeats.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/heartbeats.ts)）**
+4. **多节点轮询、微任务合包与可靠状态机（[protocol.ts](./src/core/protocol.ts)、[servers.ts](./src/core/servers.ts)、[heartbeats.ts](./src/core/heartbeats.ts)）**
    - **合并与断线缓冲**：出站帧经 `DataBuffer` 缓冲并在微任务（或超 `32KB` 阈值立即）刷新；断线期间发送的业务 `PUB`/`HPUB` 帧安全保留，重连后先恢复订阅再有序 flush。
    - **会话隔离与故障恢复**：每次重连 `prepare()` 重置会话级 `pongs` 与 `parser`、中止废弃的异步认证请求，彻底杜绝握手断连引起的 `PONG` 错位；底层 `task.send` 异步失败时立即按断线处理而非静默假在线。
    - **非致命错误精准隔离**：收到 `-ERR 'Permissions Violation ...'` 仅关闭对应订阅或拒绝对应请求，不断开整条健康连接。
    - **两阶段优雅停机（`drain`）**：先通知各订阅 `UNSUB` 并允许在途回调继续调用 `msg.respond()`、等待在途处理完成后再置位 `noMorePublishing = true` 并 `flush()` 关闭。
    - **独立扇出 `status()`**：每次调用 `nc.status()` 分配独立 `QueuedIteratorImpl`，`break` 自动注销，无人消费时零内存堆积。
 
-5. **零依赖自定义 NKey / JWT 签名注入原理（[authenticator.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/authenticator.ts)）**
+5. **零依赖自定义 NKey / JWT 签名注入原理（[authenticator.ts](./src/core/authenticator.ts)）**
    - 不捆绑庞大或不兼容小程序的第三方 Ed25519 库，而是通过标准接口解耦密码学实现：
      - **`NKeySigner`**：直接注入同步或异步签名器（如 WebCrypto、硬件密钥或服务端接口代签 `nonce`），返回值支持 `Uint8Array`（内部纯 JS `base64UrlEncode` 编码）或已编码字符串。
      - **`NKeySeedProvider`**：与 `@nats-io/nkeys` 鸭子类型兼容的种子解析器，供需要本地解析原始 seed 或 `.creds` 文件的场景按需注入。
@@ -262,4 +264,6 @@ NATS_E2E_URL=wss://demo.nats.io:8443 npm run test:e2e
 
 ## License
 
-[MIT](./LICENSE)
+[Apache-2.0](./LICENSE) · [NOTICE](./NOTICE)
+
+本项目的设计契约、错误分类、状态事件语义及协议状态机架构参考并适配自 [The NATS Authors](https://github.com/nats-io/nats.js) 发布的 `@nats-io/nats-core`（Apache-2.0 许可证）。`nats-uni` 为独立第三方开源实现，与 NATS、CNCF 或 The Linux Foundation 无官方隶属或背书关系。

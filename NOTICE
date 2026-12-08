@@ -1,0 +1,24 @@
+nats-uni
+Copyright 2026 张松河
+
+This product is licensed under the Apache License, Version 2.0.
+
+Upstream Attribution & Modification Notice:
+The public API contracts, error classifications, status event semantics, and
+protocol state machine architecture of nats-uni are designed and adapted with
+reference to nats.js (@nats-io/nats-core), copyright The NATS Authors,
+licensed under the Apache License, Version 2.0
+(https://github.com/nats-io/nats.js).
+
+Modifications and Independent Implementation:
+nats-uni is independently re-implemented with zero external runtime
+dependencies and extended for H5, uni-app, and WeChat Mini Program runtimes,
+including cross-realm binary buffer detection, ES5-safe 32-bit NUID generation,
+sandbox-safe URL/Abort/microtask primitives, and custom NKey/JWT signer
+injection.
+
+Trademark Notice:
+NATS is a registered trademark of The Linux Foundation.
+nats-uni is an independent third-party community open-source project and is
+not affiliated with, endorsed by, or sponsored by NATS, CNCF, or The Linux
+Foundation.

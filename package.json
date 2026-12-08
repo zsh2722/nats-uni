@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "type": "module",
   "description": "Zero-dependency, standard NATS client for H5, uni-app, and WeChat Mini Programs.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "author": "zsh2722",
   "repository": {
     "type": "git",
@@ -29,7 +29,8 @@
     "dist",
     "README.md",
     "README.zh-CN.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "sideEffects": false,
   "main": "./dist/index.cjs",
