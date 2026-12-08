@@ -2,19 +2,81 @@
 
 [中文文档](./README.zh-CN.md)
 
-**Zero-dependency**, standard NATS Core client for **H5 (Web)**, **uni-app**, and **WeChat Mini Programs**, following the official NATS wire protocol and `@nats-io/nats-core` v3 API conventions.
+**Zero-runtime-dependency**, standard NATS Core client SDK for **H5 (Web)**, **uni-app**, and **WeChat Mini Programs**, designed and implemented strictly against the official stable **`@nats-io/nats-core@3.5.0`** specification and the NATS wire protocol.
 
 ---
 
-## Features
+## 1. Purpose & Scope (What This Library Does)
 
-- **Zero Runtime Dependencies (~60 KB unminified / < 15 KB gzipped)**: Pure TypeScript implementation of the official NATS Core wire protocol (`INFO`, `CONNECT`, `PING`/`PONG`, `SUB`/`UNSUB`, `PUB`/`HPUB`, `MSG`/`HMSG`, `+OK`, `-ERR`).
-- **Native Mini Program Sandbox Compatibility**:
-  - Zero reliance on `URL`, `AbortController`, `queueMicrotask`, `BigInt`, `**` exponentiation, or Node built-ins (`crypto`, `Buffer`).
-  - **Cross-Realm Safe**: Uses `Object.prototype.toString` and `ArrayBuffer.isView` instead of `instanceof ArrayBuffer`, making it 100% compatible with WeChat `WAServiceMainContext` / `WASubContext` cross-realm buffers.
-  - Pre-warms `nuid` entropy via `wx.getRandomValues` on WeChat Mini Programs without blocking `connect()`.
-- **Official NATS v3 API Alignment**: Drop-in familiar ergonomics for `connect`, `wsconnect`, `subscribe` (callback & `for await`), `publish`, `request` (muxed `_INBOX` + `503 NoRespondersError`), `headers()` (`NATS/1.0`), `flush`, `drain`, `status()`, `rtt()`, `stats()`, heartbeats, and automatic reconnect with resubscription.
-- **Multi-Entry & Dual Distribution**: Published as an ESM/CJS npm package (`nats-uni`, `nats-uni/web`, `nats-uni/uni`, `nats-uni/wx`) and as a self-contained DCloud `uni_modules/zsh-nats-uni` plugin.
+`nats-uni` brings standard, spec-compliant NATS Core capabilities directly to browsers, uni-app multi-target apps, and WeChat Mini Programs without relying on runtime polyfill hacks:
+
+- **Consistent Cross-Platform NATS Core Client**: Provides identical `@nats-io/nats-core@3.5.0` ergonomics over WebSocket (`ws://` / `wss://`) across Browsers / Node 22+ / uni-app (H5, MP-Weixin, App-Vue) / native WeChat Mini Programs.
+- **Dual Distribution**: Ships both as a multi-entry npm package (`nats-uni`, `nats-uni/web`, `nats-uni/uni`, `nats-uni/wx`) and as a standalone DCloud `uni_modules/zsh-nats-uni` plugin.
+- **Complete NATS Core Feature Set**: Pub/Sub (callback and `for await` async iterator), Request-Reply (muxed `_INBOX`, `noMux`, and streaming `requestMany`), `NATS/1.0` headers, heartbeats, automatic failover/reconnect with resubscription and outbound buffering, two-phase `drain`, and multi-consumer `status()` notifications.
+
+---
+
+## 2. Design Basis & Rationale (What It Is Built Upon)
+
+### Authoritative Reference
+Rather than inventing custom shortcuts or partial wrappers, `nats-uni` uses two strict reference baselines:
+- **API, Types & State Machine Baseline**: Official stable **`@nats-io/nats-core@3.5.0`** (public API signatures, option validation, all 14 official error classes, all 12 `Status` events, and modular architecture across `ProtocolHandler`, `Servers`, `Heartbeat`, `QueuedIterator`, `MuxSubscription`, etc.).
+- **Wire Protocol Baseline**: Official **NATS Client Protocol (`protocol: 1`)** over **RFC 6455 WebSocket** binary frames.
+
+### Why Zero-Dependency Implementation Instead of Wrapping `@nats-io/nats-core`
+Real-world testing inside WeChat Mini Program runtimes revealed four hard platform incompatibilities in upstream dependencies that runtime shims cannot cleanly fix:
+1. **`BigInt **` ES5 Transpilation Crash**: WeChat DevTools enables ES6-to-ES5 transpilation by default, compiling top-level `BigInt ** BigInt` in `@nats-io/nuid` into `Math.pow(BigInt, BigInt)` and causing a startup white-screen `TypeError`.
+2. **Lexical Shadowing of Web APIs**: WeChat `WASubContext` shadows `URL`, `AbortController`, `queueMicrotask`, and `WebSocket` as `undefined` function parameters, bypassing `globalThis` polyfills on bare calls.
+3. **Cross-Realm `instanceof` Failure**: `wx.*` APIs execute in `WAServiceMainContext` and return cross-realm `ArrayBuffer` instances to `WASubContext`, causing `instanceof ArrayBuffer` and `instanceof Uint8Array` to always evaluate to `false`.
+4. **Lexical Globals & Async Entropy**: `wx` and `uni` may exist only as lexical bindings rather than properties on `globalThis`, and Mini Programs provide asynchronous `wx.getRandomValues` instead of synchronous Web Crypto.
+
+`nats-uni` therefore maintains **zero external runtime dependencies (`dependencies: {}`)**, implementing the exact `@nats-io/nats-core@3.5.0` protocol engine while isolating all platform constraints into a thin adapter/runtime boundary.
+
+---
+
+## 3. Core Architecture & Internals (How It Works)
+
+```text
++-------------------------------------------------------------------+
+| Public Entry Layer (Aligned with @nats-io/nats-core@3.5.0)        |
+|  index.ts / web.ts / uni.ts / wx.ts / exports.ts / nats.ts        |
++-------------------------------------------------------------------+
+                                 |
+                                 v
++-------------------------------------------------------------------+
+| Core Protocol Engine (Zero-Dependency 1:1 State Machine)          |
+|  protocol.ts (ProtocolHandler, SubscriptionImpl, Subscriptions)   |
+|  parser.ts | headers.ts | msg.ts | databuffer.ts | servers.ts     |
+|  heartbeats.ts | muxsubscription.ts | request.ts | errors.ts      |
+|  authenticator.ts | options.ts | queued_iterator.ts               |
++-------------------------------------------------------------------+
+                                 |
+                                 v
++-------------------------------------------------------------------+
+| Transport Boundary & Cross-Realm Primitives                       |
+|  transport.ts (SocketAdapterTransport) | ws_connect.ts            |
+|  adapters/{web,uni,wx}.ts | runtime.ts | url.ts | nuid.ts         |
++-------------------------------------------------------------------+
+```
+
+Key internal mechanisms:
+
+1. **Incremental Byte-Level Protocol State Machine ([parser.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/parser.ts))**: Consumes binary chunks byte-by-byte across `ControlLine` and `Payload` states using exact CRLF and byte-length boundaries—immune to half-frames, coalesced frames, multi-byte UTF-8 boundary splits, and large cluster `INFO` lines (> 64 KB).
+2. **Cross-Realm Safe Binary & Sandbox Primitives ([runtime.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/runtime.ts), [url.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/url.ts))**: Identifies buffers via `Object.prototype.toString` and `ArrayBuffer.isView`, slices outbound frames via exact `byteOffset`/`byteLength`, guards global lookups via `getGlobalObject()`, schedules microtasks via resolved Promises, provides `MiniAbortController` fallback, parses URLs/userinfo purely via RFC 3986 regex, and lazily initializes `TextEncoder`/`TextDecoder` with a full pure-JS UTF-8 fallback.
+3. **Zero-`BigInt` 22-Char NUID & Async Entropy Pool ([nuid.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/nuid.ts))**: Splits $62^{10}$ into 32-bit high/low integers (`MAX_HI = 195414611`, `MAX_LO = 2462778368`), pre-warms entropy once from `wx.getRandomValues` on WeChat Mini Programs, and refreshes weak prefixes automatically when cryptographic entropy arrives.
+4. **Resilient State Machine ([protocol.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/protocol.ts), [servers.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/servers.ts), [heartbeats.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/heartbeats.ts))**: Coalesces outbound commands in `DataBuffer` while preserving queued `PUB`/`HPUB` frames across reconnects; resets per-session `pongs`, `parser`, and pending async auth aborts on each dial attempt; isolates non-fatal `PermissionViolationError` to the offending subscription/request; runs two-phase `drain()` so `msg.respond()` works while in-flight handlers finish; fans out `status()` per consumer with zero idle queue growth; and treats async `task.send` failures as disconnects.
+5. **Zero-Dependency Signer Injection ([authenticator.ts](file:///Users/zhangsonghe/workspace/web/nats-uni/src/core/authenticator.ts))**: Supports `NKeySigner` (sync/async custom signing via WebCrypto, hardware keys, or backend endpoints with pure-JS `base64UrlEncode`) and `NKeySeedProvider` (duck-typed for `@nats-io/nkeys` when parsing raw seeds or `.creds` files), plus official `authenticatorPending` diagnostic status emission if an async authenticator exceeds server `auth_timeout`.
+
+---
+
+## 4. Standards & Explicit Boundaries
+
+| Dimension | Enforced Standard & Boundary |
+| :--- | :--- |
+| **Wire Protocol** | NATS Client Protocol (`protocol: 1`: `INFO`, `CONNECT`, `PING`/`PONG`, `SUB`/`UNSUB`, `PUB`/`HPUB`, `MSG`/`HMSG`, `+OK`, `-ERR`); `NATS/1.0` Headers (RFC 822 validation, `503 No Responders`); RFC 6455 WebSocket binary frames. |
+| **API & Semantics** | Strictly aligned with **`@nats-io/nats-core@3.5.0`**: method signatures, types, all 14 error classes (`Object.setPrototypeOf` + `cause` safe under ES5), all 12 `Status` types, default `Match.Exact`, cumulative `sub.unsubscribe(max)`, `requestMany` strategies, `headers: false` server protection, and `connect`/`wsconnect` parity across all four entry points. |
+| **Bundle Compliance** | ES2018 target free of `BigInt`, `**` exponentiation, `instanceof ArrayBuffer`/`Uint8Array`, bare `URL` / `AbortController` / `queueMicrotask` / `globalThis`, or module-top-level `TextEncoder`. |
+| **Platform Constraints** | 1. WebSocket transport does not accept custom client `tls` options.<br>2. WeChat Mini Program production builds require `wss://` with configured socket legal domains.<br>3. `uni-app x` (UTS native Kotlin/Swift) is not supported.<br>4. Raw NKey seeds and `.creds` require injecting `NKeySigner` or `NKeySeedProvider` (Bearer JWT works out of the box). |
 
 ---
 
@@ -43,7 +105,7 @@ Copy `uni_modules/zsh-nats-uni/` into your uni-app project's `uni_modules/` dire
 ### 1. Unified Entry (`nats-uni`)
 
 ```ts
-import { connect, headers } from 'nats-uni'
+import { connect, headers, Match } from 'nats-uni'
 
 const nc = await connect({
   servers: 'wss://your-nats-ws-server:8443',
@@ -53,12 +115,12 @@ const nc = await connect({
 const sub = nc.subscribe('room.101.*')
 ;(async () => {
   for await (const msg of sub) {
-    console.log(msg.subject, msg.string(), msg.headers?.get('x-trace-id'))
+    console.log(msg.subject, msg.string(), msg.headers?.get('x-trace-id', Match.CanonicalMIME))
   }
 })()
 
 const hdrs = headers()
-hdrs.set('x-trace-id', 'req-001')
+hdrs.set('X-Trace-Id', 'req-001')
 nc.publish('room.101.status', JSON.stringify({ state: 'playing' }), { headers: hdrs })
 
 const reply = await nc.request('service.ping', 'hello', { timeout: 3000 })
@@ -67,20 +129,53 @@ console.log('Reply:', reply.string())
 await nc.drain()
 ```
 
-### 2. Platform-Specific Entries
+### 2. Zero-Dependency Custom Signing Injection (`NKey` / `JWT` / `.creds`)
+
+```ts
+import {
+  connect,
+  credsAuthenticator,
+  jwtAuthenticator,
+  nkeyAuthenticator,
+  type NKeySigner,
+} from 'nats-uni'
+
+// Approach A: Custom NKeySigner (WebCrypto, hardware key, or remote signing service)
+const customSigner: NKeySigner = {
+  getPublicKey: () => 'UA...',
+  sign: async (nonceBytes) => {
+    // Return raw signature bytes (auto base64url-encoded) or pre-encoded string
+    return await signNonceRemotely(nonceBytes)
+  },
+}
+
+const nc1 = await connect({
+  servers: 'wss://your-nats-ws-server:8443',
+  authenticator: jwtAuthenticator('eyJ0eXAiOiJKV1Qi...', customSigner),
+})
+
+// Approach B: Inject @nats-io/nkeys as NKeySeedProvider when using raw seed or .creds
+// import { fromSeed, encode } from '@nats-io/nkeys'
+// const nc2 = await connect({
+//   servers: 'wss://your-nats-ws-server:8443',
+//   authenticator: credsAuthenticator(credsText, { fromSeed, encode }),
+// })
+```
+
+### 3. Platform-Specific Entries
 
 ```ts
 // H5 / Web / Node 22+
-import { connect } from 'nats-uni/web'
+import { connect, wsconnect } from 'nats-uni/web'
 
 // uni-app (H5 / Mini Program / App via uni.connectSocket)
-import { connect } from 'nats-uni/uni'
+import { connect, wsconnect } from 'nats-uni/uni'
 
 // Native WeChat Mini Program / Taro (via wx.connectSocket + wx.getRandomValues)
-import { connect } from 'nats-uni/wx'
+import { connect, wsconnect } from 'nats-uni/wx'
 ```
 
-### 3. DCloud `uni_modules/zsh-nats-uni`
+### 4. DCloud `uni_modules/zsh-nats-uni`
 
 ```ts
 import { connect } from '@/uni_modules/zsh-nats-uni/js_sdk/uni'
@@ -92,13 +187,16 @@ const nc = await connect({
 
 ---
 
-## Platform Matrix
+## Compatibility Matrix
 
-| Entry | Target Runtime | Underlying Socket | Sandbox / Cross-Realm Safety |
+| Entry | Target Runtime | Underlying Socket | Compatibility Status |
 | :--- | :--- | :--- | :--- |
-| `nats-uni/web` | Browsers / H5 / Node 22+ | Native `WebSocket` | Standard `WebSocket` binary frames (`arraybuffer`) |
-| `nats-uni/uni` | uni-app (H5 / MP / App) | `uni.connectSocket` | Lexical `uni` detection, `complete: () => {}`, auto `wx.getRandomValues` entropy feeding |
-| `nats-uni/wx` | WeChat Mini Program | `wx.connectSocket` | Lexical `wx` detection, cross-realm safe `ArrayBuffer` handling, no `URL`/`BigInt`/`AbortController` dependencies |
+| `nats-uni/web` | Modern Browsers / H5 / Node 22+ / Deno / Bun | Native `WebSocket` | Full support (`binaryType = 'arraybuffer'`); Node 18/20 can pass `ws` constructor |
+| `nats-uni/uni` | uni-app (H5 / MP-Weixin / App-Vue) | `uni.connectSocket` | Full support on MP-Weixin & H5; App-Vue compatible (not device-tested) |
+| `nats-uni/wx` | WeChat Mini Program (>= 2.15.0) / Taro | `wx.connectSocket` | Full support (`WAServiceMainContext` / `WASubContext` cross-realm safe, ES5 safe) |
+| — | `uni-app x` (UTS) | — | Not supported (UTS compiles to native Kotlin/Swift, not JS SDK) |
+
+> Note: When using the unified `nats-uni` entry inside pure browser H5 (where both `uni` and standard `WebSocket` exist without `wx` or `plus`), it automatically prefers the native `WebSocket` adapter for guaranteed `arraybuffer` frame control.
 
 ---
 
