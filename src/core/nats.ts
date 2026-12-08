@@ -224,15 +224,15 @@ export class NatsConnectionImpl implements NatsConnection {
     if (rmoOpts.noMux) {
       const noResponders = asyncTraces ? new NoRespondersError(subject) : null
       const subHolder: { sub?: SubscriptionImpl } = {}
+      let cancelled = false
       const cancel = (err?: Error) => {
-        if (err) {
-          qi.push(() => {
-            throw err
-          })
+        if (cancelled) {
+          return
         }
+        cancelled = true
         end.stop()
         subHolder.sub?.unsubscribe()
-        stop()
+        stop(err)
       }
       const end = new RequestManyEnd(
         rmoOpts,
@@ -244,7 +244,7 @@ export class NatsConnectionImpl implements NatsConnection {
 
       const sub = this.subscribe(createInbox(this.options.inboxPrefix), {
         callback: (err, msg) => {
-          if (msg?.data?.length === 0 && msg?.headers?.status === '503') {
+          if (msg?.data?.length === 0 && msg?.headers?.code === 503) {
             err = noResponders || new NoRespondersError(subject)
           }
           if (err) {
@@ -260,14 +260,21 @@ export class NatsConnectionImpl implements NatsConnection {
 
       sub.closed
         .then((err) => {
+          if (cancelled) {
+            return
+          }
           end.stop()
           if (!err && (this.protocol._closing || this.protocol.isClosed())) {
             err = new RequestError('connection closed')
           }
-          stop(err || undefined)
+          cancel(err || undefined)
         })
         .catch((err) => {
+          if (cancelled) {
+            return
+          }
           end.stop()
+          cancelled = true
           qi.stop(err instanceof Error ? err : new RequestError(String(err)))
         })
 
@@ -353,24 +360,31 @@ export class NatsConnectionImpl implements NatsConnection {
       const inbox = opts.reply ? opts.reply : createInbox(this.options.inboxPrefix)
       const d = deferred<Msg>()
       const errCtx = asyncTraces ? new RequestError('') : null
+      const wrapRequestErr = (err: Error): Error => {
+        if (err instanceof TimeoutError) {
+          return err
+        }
+        if (errCtx) {
+          errCtx.message = err.message
+          errCtx.cause = err
+          return errCtx
+        }
+        return new RequestError(err.message, { cause: err })
+      }
+      let settled = false
       const sub = this.subscribe(inbox, {
         max: 1,
         timeout: timeoutMs,
         callback: (err, msg) => {
+          if (settled) {
+            return
+          }
           if (msg && msg.data?.length === 0 && msg.headers?.code === 503) {
             err = new NoRespondersError(subject)
           }
+          settled = true
           if (err) {
-            if (!(err instanceof TimeoutError)) {
-              if (errCtx) {
-                errCtx.message = err.message
-                errCtx.cause = err
-                err = errCtx
-              } else {
-                err = new RequestError(err.message, { cause: err })
-              }
-            }
-            d.reject(err)
+            d.reject(wrapRequestErr(err))
             sub.unsubscribe()
           } else {
             d.resolve(msg)
@@ -378,6 +392,22 @@ export class NatsConnectionImpl implements NatsConnection {
         },
       }) as SubscriptionImpl
       sub.requestSubject = subject
+      sub.closed
+        .then((err) => {
+          if (settled) {
+            return
+          }
+          settled = true
+          const closeErr = err instanceof Error ? err : new RequestError('connection closed')
+          d.reject(wrapRequestErr(closeErr))
+        })
+        .catch((err) => {
+          if (settled) {
+            return
+          }
+          settled = true
+          d.reject(wrapRequestErr(err instanceof Error ? err : new RequestError(String(err))))
+        })
       try {
         this.publish(subject, data, {
           reply: inbox,
@@ -386,6 +416,7 @@ export class NatsConnectionImpl implements NatsConnection {
           traceOnly: opts.traceOnly,
         })
       } catch (err) {
+        settled = true
         sub.unsubscribe()
         return Promise.reject(err)
       }
@@ -469,6 +500,10 @@ export class NatsConnectionImpl implements NatsConnection {
 
   status(): AsyncIterable<Status> {
     const iter = new QueuedIteratorImpl<Status>()
+    if (this.isClosed()) {
+      iter.stop()
+      return iter
+    }
     iter.iterClosed.then(() => {
       const idx = this.protocol.listeners.indexOf(iter)
       if (idx > -1) {
