@@ -127,11 +127,11 @@ export class Parser {
   private processControlLine(lineBytes: Uint8Array): void {
     const line = decodeUtf8(lineBytes)
     const upperPrefix = line.slice(0, 5).toUpperCase()
-    if (upperPrefix.startsWith('MSG ')) {
+    if (upperPrefix.startsWith('MSG ') || upperPrefix.startsWith('MSG\t')) {
       this.parseMsgHeader(line, false)
       return
     }
-    if (upperPrefix === 'HMSG ') {
+    if (upperPrefix === 'HMSG ' || upperPrefix === 'HMSG\t') {
       this.parseMsgHeader(line, true)
       return
     }
@@ -147,14 +147,14 @@ export class Parser {
       this.dispatcher.push({ kind: Kind.OK })
       return
     }
-    if (upperPrefix === '-ERR ') {
+    if (upperPrefix === '-ERR ' || upperPrefix === '-ERR\t') {
       this.dispatcher.push({
         kind: Kind.ERR,
         data: encodeUtf8(line.slice(5).trim()),
       })
       return
     }
-    if (upperPrefix === 'INFO ') {
+    if (upperPrefix === 'INFO ' || upperPrefix === 'INFO\t') {
       this.dispatcher.push({
         kind: Kind.INFO,
         data: encodeUtf8(line.slice(5).trim()),
@@ -162,6 +162,14 @@ export class Parser {
       return
     }
     throw new ProtocolError(`unexpected NATS protocol line: ${line}`)
+  }
+
+  private parseStrictNonNegativeInt(s: string | undefined): number {
+    if (!s || !/^\d+$/.test(s)) {
+      return -1
+    }
+    const n = Number(s)
+    return Number.isSafeInteger(n) ? n : -1
   }
 
   private parseMsgHeader(line: string, withHeaders: boolean): void {
@@ -173,17 +181,11 @@ export class Parser {
         throw new ProtocolError(`malformed HMSG line: ${line}`)
       }
       const subject = encodeUtf8(parts[1]!)
-      const sid = Number(parts[2])
+      const sid = this.parseStrictNonNegativeInt(parts[2])
       const reply = parts.length === 6 ? encodeUtf8(parts[3]!) : undefined
-      const headerBytes = Number(parts.length === 6 ? parts[4] : parts[3])
-      const totalBytes = Number(parts.length === 6 ? parts[5] : parts[4])
-      if (
-        !Number.isInteger(sid) ||
-        !Number.isInteger(headerBytes) ||
-        !Number.isInteger(totalBytes) ||
-        headerBytes < 0 ||
-        totalBytes < headerBytes
-      ) {
+      const headerBytes = this.parseStrictNonNegativeInt(parts.length === 6 ? parts[4] : parts[3])
+      const totalBytes = this.parseStrictNonNegativeInt(parts.length === 6 ? parts[5] : parts[4])
+      if (sid <= 0 || headerBytes < 0 || totalBytes < headerBytes) {
         throw new ProtocolError(`invalid HMSG byte lengths: ${line}`)
       }
       this.pendingMsg = {
@@ -199,10 +201,10 @@ export class Parser {
         throw new ProtocolError(`malformed MSG line: ${line}`)
       }
       const subject = encodeUtf8(parts[1]!)
-      const sid = Number(parts[2])
+      const sid = this.parseStrictNonNegativeInt(parts[2])
       const reply = parts.length === 5 ? encodeUtf8(parts[3]!) : undefined
-      const totalBytes = Number(parts.length === 5 ? parts[4] : parts[3])
-      if (!Number.isInteger(sid) || !Number.isInteger(totalBytes) || totalBytes < 0) {
+      const totalBytes = this.parseStrictNonNegativeInt(parts.length === 5 ? parts[4] : parts[3])
+      if (sid <= 0 || totalBytes < 0) {
         throw new ProtocolError(`invalid MSG byte length: ${line}`)
       }
       this.pendingMsg = {

@@ -107,4 +107,29 @@ describe('Parser 字节级线协议解析器', () => {
     const parser = new Parser({ push: () => {} })
     expect(() => parser.parse(encodeUtf8('MSG a 1 3\r\nabcXX'))).toThrowError(ProtocolError)
   })
+
+  it('支持 Tab 分隔控制行，并拒绝负数/非十进制 sid 或长度', () => {
+    const events: ParserEvent[] = []
+    const parser = new Parser({
+      push(e) {
+        events.push(e)
+      },
+    })
+
+    parser.parse(
+      encodeUtf8(
+        'INFO\t{"server_id":"T1"}\r\n-ERR\t\'Stale Connection\'\r\nMSG\ttab.subj\t3\t2\r\nhi\r\n'
+      )
+    )
+    expect(events).toHaveLength(3)
+    expect(events[0]!.kind).toBe(Kind.INFO)
+    expect(events[1]!.kind).toBe(Kind.ERR)
+    expect(events[2]!.kind).toBe(Kind.MSG)
+
+    expect(() => parser.parse(encodeUtf8('MSG bad -1 2\r\nhi\r\n'))).toThrowError(ProtocolError)
+    parser.reset()
+    expect(() => parser.parse(encodeUtf8('MSG bad 0 2\r\nhi\r\n'))).toThrowError(ProtocolError)
+    parser.reset()
+    expect(() => parser.parse(encodeUtf8('MSG bad 1e2 2\r\nhi\r\n'))).toThrowError(ProtocolError)
+  })
 })
