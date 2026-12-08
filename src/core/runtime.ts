@@ -239,7 +239,15 @@ export function encodeUtf8(str: string): Uint8Array {
       (typeof TextEncoder === 'function' ? TextEncoder : undefined)) as
       | (new () => TextEncoder)
       | undefined
-    cachedEncoder = typeof Ctor === 'function' ? new Ctor() : null
+    if (typeof Ctor === 'function') {
+      try {
+        cachedEncoder = new Ctor()
+      } catch {
+        cachedEncoder = null
+      }
+    } else {
+      cachedEncoder = null
+    }
   }
   return cachedEncoder ? cachedEncoder.encode(str) : encodeUtf8Fallback(str)
 }
@@ -254,7 +262,15 @@ export function decodeUtf8(bytes: Uint8Array): string {
       (typeof TextDecoder === 'function' ? TextDecoder : undefined)) as
       | (new () => TextDecoder)
       | undefined
-    cachedDecoder = typeof Ctor === 'function' ? new Ctor() : null
+    if (typeof Ctor === 'function') {
+      try {
+        cachedDecoder = new Ctor()
+      } catch {
+        cachedDecoder = null
+      }
+    } else {
+      cachedDecoder = null
+    }
   }
   return cachedDecoder ? cachedDecoder.decode(bytes) : decodeUtf8Fallback(bytes)
 }
