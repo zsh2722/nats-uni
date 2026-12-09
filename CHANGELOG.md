@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-09
+
 ### 修复
 
 - 修复 `request({ noMux: true })` 在 `nc.close()` 时 Promise 永久挂起的问题，以及 `requestMany({ noMux: true })` 对 `NATS/1.0 503 No Responders` 的判定与错误终止路径一致性。
@@ -49,7 +51,8 @@
 
 - 初始化 `nats-uni` 多端 NATS WebSocket SDK（兼容 H5、uni-app 与微信小程序）及基础测试套件。
 
-[Unreleased]: https://github.com/zsh2722/nats-uni/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/zsh2722/nats-uni/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/zsh2722/nats-uni/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/zsh2722/nats-uni/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/zsh2722/nats-uni/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/zsh2722/nats-uni/releases/tag/v0.1.0
