@@ -45,6 +45,8 @@ jobs:
         run: npm run build
 
       - name: 运行单元测试与契约测试
+        env:
+          NODE_OPTIONS: ${{ matrix.node-version == 20 && '--experimental-websocket' || '' }}
         run: npm test
 
       - name: 校验 npm 打包清单

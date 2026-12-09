@@ -231,7 +231,9 @@ async function startRealWsNatsServer(): Promise<RealWsNatsServer> {
   }
 }
 
-describe('真实 TCP WebSocket 环回联调测试', () => {
+const hasNativeWebSocket = typeof WebSocket === 'function'
+
+describe.skipIf(!hasNativeWebSocket)('真实 TCP WebSocket 环回联调测试', () => {
   const cleanups: Array<() => Promise<void>> = []
 
   afterEach(async () => {
