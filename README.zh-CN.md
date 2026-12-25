@@ -108,6 +108,19 @@
 | **产物安全红线** | 构建目标 `es2018`，产出包零 `BigInt`、零 `**` 幂运算、零 `instanceof ArrayBuffer` / `instanceof Uint8Array`、零裸 `URL` / `AbortController` / `queueMicrotask` / `globalThis`、零模块顶层 `new TextEncoder()`。 |
 | **明确平台边界** | 1. 基于 WebSocket 传输，不支持客户端自定义 `tls` 证书配置（传入显式报错）。<br>2. 微信小程序生产环境仅支持 `wss://` 且需配置 socket 合法域名。<br>3. 不支持编译为原生 Kotlin/Swift 的 `uni-app x (UTS)`。<br>4. 零依赖模式下，使用原始 NKey seed 或 `.creds` 需显式注入 `NKeySigner` 或 `NKeySeedProvider`（Bearer JWT 可零配置直接使用）。 |
 
+### 与官方 `@nats-io/nats-core@3.5.0` 的差异与修复记录
+
+本库以官方 `@nats-io/nats-core@3.5.0` 为唯一行为基线；所有已知差异均限定在以下两类，并在对应源码处附有说明注释：
+
+| 类别 | 模块 / 行为 | 官方表现 | `nats-uni` 处理方式与原因 |
+| :--- | :--- | :--- | :--- |
+| **修正官方缺陷** | `ProtocolHandler.close()`（[protocol.ts](./src/core/protocol.ts)） | 未 reject 残留 `pongs`，关闭瞬间在途 `nc.flush()` 可能永久 pending | `close()` 的 `finally` 中（`connectError` 后）以 `err ?? new ClosedConnectionError()` reject 残留 `pongs`，防止 `flush()`/`sub.drain()` 挂起 |
+| **修正官方缺陷** | `ProtocolHandler.drain()`（[protocol.ts](./src/core/protocol.ts)） | 断线重连态调用 `nc.drain()` 会等待不可达的 `UNSUB + PING/PONG` 往返导致挂起 | 无活跃传输层时置位 `noMorePublishing = true` 并直接进入 `close()` 收口，已入本地队列的迭代器消息仍可消费完毕 |
+| **离线缓冲扩展** | `ProtocolHandler.resetOutbound()`（[protocol.ts](./src/core/protocol.ts)） | 直接调用 `this.outbound.reset()` 清空缓冲 | 保留重连前未发出的 `PUB`/`HPUB` 业务帧；通过私有 `controlFrames` 引用集合精准剔除 `SUB`/`UNSUB` 与 `PING_CMD`，既防幽灵订阅又避免误删二进制载荷 |
+| **零依赖解耦** | 认证与签名（[authenticator.ts](./src/core/authenticator.ts)） | 可配合 `@nats-io/nkeys` | 不捆绑 Ed25519 依赖；Bearer JWT 零配置可用，NKey seed / `.creds` 通过 `NKeySigner`（透传可选 `AbortSignal`）或 `NKeySeedProvider` 注入，内部纯 JS `base64UrlEncode` |
+| **跨端/沙箱适配** | 运行时原语（[runtime.ts](./src/core/runtime.ts)、[url.ts](./src/core/url.ts)、[nuid.ts](./src/core/nuid.ts)） | 依赖标准 Web API、`instanceof`、`BigInt **` 与同步 `crypto` | 使用 `getGlobalObject()`、`Promise.resolve().then`、`MiniAbortController`、纯正则 RFC 3986 URL 解析、跨 Realm 类型检测与精确切片、懒初始化 UTF-8 编解码兜底、静态 `Uint8Array` 常量、双 32 位 `Nuid` 与 `wx.getRandomValues` 异步熵池 |
+| **异常与环境范围** | 传输与运行时（[errors.ts](./src/core/errors.ts)、[adapters/](./src/adapters)） | 要求 Node `>= 22`，含 TCP/DNS 传输 | 额外提供结构化 `NatsUniError`（6 种运行时错误码）；`package.json` 支持 Node `>= 18`（可通过 `customWebSocket` 或 `opts.wsFactory` 接入）；`uni`/`wx` 适配器补充 `complete`/`fail` 回调并在微信 H5 优先原生 `WebSocket` |
+
 ### 编写与维护规则
 
 为保证 SDK 在后续迭代中不偏离上游规范并持续兼容多端沙箱环境，代码设计与维护必须遵守以下四条规则：

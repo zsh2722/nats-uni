@@ -87,6 +87,19 @@ Key internal mechanisms:
 | **Bundle Compliance** | ES2018 target free of `BigInt`, `**` exponentiation, `instanceof ArrayBuffer`/`Uint8Array`, bare `URL` / `AbortController` / `queueMicrotask` / `globalThis`, or module-top-level `TextEncoder`. |
 | **Platform Constraints** | 1. WebSocket transport does not accept custom client `tls` options.<br>2. WeChat Mini Program production builds require `wss://` with configured socket legal domains.<br>3. `uni-app x` (UTS native Kotlin/Swift) is not supported.<br>4. Raw NKey seeds and `.creds` require injecting `NKeySigner` or `NKeySeedProvider` (Bearer JWT works out of the box). |
 
+### Known Differences & Fixes Relative to `@nats-io/nats-core@3.5.0`
+
+`nats-uni` treats `@nats-io/nats-core@3.5.0` as its sole behavioral baseline. All intentional differences fall into the categories below and are documented inline in source comments:
+
+| Category | Module / Behavior | Upstream Behavior | `nats-uni` Handling & Rationale |
+| :--- | :--- | :--- | :--- |
+| **Upstream Bug Fix** | `ProtocolHandler.close()` ([protocol.ts](./src/core/protocol.ts)) | Does not reject remaining `pongs`, so in-flight `nc.flush()` can stay pending indefinitely after close | Rejects remaining `pongs` in `close()` `finally` (after `connectError`) with `err ?? new ClosedConnectionError()` so `flush()` and `sub.drain()` settle cleanly |
+| **Upstream Bug Fix** | `ProtocolHandler.drain()` ([protocol.ts](./src/core/protocol.ts)) | Calling `nc.drain()` while disconnected/reconnecting waits on an unreachable `UNSUB + PING/PONG` round-trip and can hang | Short-circuits to `noMorePublishing = true` and `close()` when no active transport is open, while still draining locally queued iterator messages |
+| **Offline Buffering** | `ProtocolHandler.resetOutbound()` ([protocol.ts](./src/core/protocol.ts)) | Calls `this.outbound.reset()` to clear the entire buffer | Preserves queued `PUB`/`HPUB` frames across reconnects while discarding `SUB`/`UNSUB` and `PING_CMD` by object reference (`controlFrames` Set) to avoid ghost subscriptions without risking binary payload corruption |
+| **Zero-Dep Signing** | Auth & signing ([authenticator.ts](./src/core/authenticator.ts)) | Can pair directly with `@nats-io/nkeys` | Bundles no Ed25519 dependency; Bearer JWT works out of the box, while raw NKey seeds and `.creds` accept injected `NKeySigner` (with optional `AbortSignal`) or `NKeySeedProvider`, using pure-JS `base64UrlEncode` |
+| **Sandbox Primitives** | Runtime layer ([runtime.ts](./src/core/runtime.ts), [url.ts](./src/core/url.ts), [nuid.ts](./src/core/nuid.ts)) | Relies on standard Web APIs, `instanceof`, `BigInt **`, and sync Web Crypto | Uses `getGlobalObject()`, `Promise.resolve().then`, `MiniAbortController`, pure-regex RFC 3986 URL parsing, cross-realm buffer checks and exact slicing, lazy UTF-8 codecs with pure-JS fallback, static `Uint8Array` protocol literals, 32-bit split `Nuid`, and async `wx.getRandomValues` entropy pre-warming |
+| **Runtime & Errors** | Transport & errors ([errors.ts](./src/core/errors.ts), [adapters/](./src/adapters)) | Requires Node `>= 22`, includes TCP/DNS transports | Adds structured `NatsUniError` for runtime/adapter errors; declares `node >= 18` (Node 18/20 supported via `customWebSocket` or `opts.wsFactory`); adds `complete`/`fail` callbacks for `uni`/`wx` sockets and prefers native `WebSocket` on browser H5 (including WeChat H5 with `jweixin`) |
+
 ### Authoring & Maintenance Rules
 
 To keep the SDK faithful to upstream semantics and safe across restricted runtimes, all changes follow four mandatory rules:

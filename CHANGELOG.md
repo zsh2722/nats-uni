@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 修复
+
+- `ProtocolHandler.resetOutbound()` 改为通过私有引用集合 `controlFrames` 精准剔除未刷新的 `SUB`/`UNSUB` 与 `PING_CMD` 控制帧（与官方直接 `outbound.reset()` 不同，本库保留重连前未发出的 `PUB`/`HPUB` 业务帧），消除重连时重复重放旧控制命令与幽灵订阅风险，同时避免误删任意二进制载荷。
+- 修正官方在 `close()` 时未 reject 残留 `pongs` 以及断线重连态调用 `nc.drain()` 可能永久挂起的缺陷：`close()` 在 `finally` 中（`connectError(err)` 先行执行之后）以 `err ?? new ClosedConnectionError()` 清理并 reject 在途 `pongs`；`drain()` 在无活跃连接时直接进入 `close()` 收口并保留已入队列消息消费。
+- 对齐官方 `WsConnectionOptions.wsFactory` 行为：在无全局 `WebSocket` / `uni` / `wx` 运行时下，`nats-uni` 与 `nats-uni/web` 通过内部占位适配器允许仅传 `opts.wsFactory` 正常建连。
+
+### 文档
+
+- 在中英双语 `README` 中新增与官方 `@nats-io/nats-core@3.5.0` 的差异分类汇总（区分“修正官方自身缺陷”与“零依赖/跨端适配扩展”）。
+
 ## [0.3.1] - 2026-12-09
 
 ### 修复
