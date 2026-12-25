@@ -849,4 +849,45 @@ describe('官方 @nats-io/nats-core 3.5.0 协议契约与状态机回归测试',
     expect(closeCalls).toBe(1)
     expect(await transport.closed()).toBeInstanceOf(ConnectionError)
   })
+
+  it('resetOutbound 丢弃未刷新的 SUB/UNSUB 控制帧，同时完整保留内容类似控制行的 PUB 载荷', async () => {
+    const attemptLines: string[] = []
+    const attemptPayloads: string[] = []
+    let dropFn!: () => void
+
+    const adapter = createProgrammableAdapter(({ attempt, emitText, drop, onClientLine }) => {
+      dropFn = () => drop({ code: 1006, reason: 'drop', wasClean: false })
+      onClientLine((line, payload) => {
+        attemptLines.push(`${attempt}:${line}`)
+        if (payload) {
+          attemptPayloads.push(`${attempt}:${decodeUtf8(payload)}`)
+        }
+        if (line === 'PING') emitText('PONG\r\n')
+      })
+      queueMicrotask(() => emitText(DEFAULT_INFO))
+    })
+
+    const nc = await connectWithAdapter(adapter, {
+      servers: 'wss://mock.local:8443',
+      reconnectTimeWait: 10,
+      reconnectJitter: 0,
+    })
+
+    // 在同一个微任务批次中同时写入 SUB、PUB（载荷特意伪装成 SUB 控制行）和 UNSUB，并在 flush 前立即断线
+    const sub = nc.subscribe('ephemeral.topic')
+    nc.publish('biz.topic', 'SUB fake.ghost 99\r\n')
+    sub.unsubscribe()
+    dropFn()
+
+    await new Promise((r) => setTimeout(r, 80))
+    await nc.flush()
+
+    // 新连接不应重放旧的 SUB ephemeral.topic / UNSUB，也不应误删伪装载荷的 PUB
+    expect(attemptLines.some((l) => l.startsWith('2:SUB ephemeral.topic'))).toBe(false)
+    expect(attemptLines.some((l) => l.startsWith('2:UNSUB '))).toBe(false)
+    expect(attemptLines.some((l) => l.startsWith('2:PUB biz.topic'))).toBe(true)
+    expect(attemptPayloads).toContain('2:SUB fake.ghost 99\r\n')
+
+    await nc.close()
+  })
 })

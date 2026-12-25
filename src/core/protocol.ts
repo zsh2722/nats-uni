@@ -469,6 +469,7 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
   muxSubscriptions = new MuxSubscription()
   options: ParsedUniOptions
   outbound = new DataBuffer()
+  private readonly controlFrames = new Set<Uint8Array>()
   pongs: Array<Deferred<void>> = []
   subscriptions = new Subscriptions()
   transport!: Transport
@@ -545,12 +546,14 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
     pongs.forEach((p) => {
       p.reject(err)
     })
+    // 与官方 @nats-io/nats-core 直接 outbound.reset() 不同：本库保留重连前未发出的 PUB/HPUB 业务帧；
+    // 按对象引用剔除 PING 与 SUB/UNSUB 控制帧，避免误删任意二进制载荷，也避免重连时与 sendSubscriptions() 重复重放旧控制命令或产生幽灵订阅。
     if (this.outbound.buffers.length > 0) {
       let bytes = 0
       const kept: Uint8Array[] = []
       for (let i = 0; i < this.outbound.buffers.length; i++) {
         const b = this.outbound.buffers[i]!
-        if (b !== PING_CMD) {
+        if (b !== PING_CMD && !this.controlFrames.has(b)) {
           kept.push(b)
           bytes += b.length
         }
@@ -558,6 +561,7 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
       this.outbound.buffers = kept
       this.outbound.byteLength = bytes
     }
+    this.controlFrames.clear()
     this.parser = new Parser(this)
     this.infoReceived = false
     this.abortAuth()
@@ -1248,14 +1252,20 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
     return s
   }
 
+  private sendControlCommand(cmd: string): void {
+    const buf = encodeUtf8(cmd)
+    this.controlFrames.add(buf)
+    this.sendCommand(buf)
+  }
+
   private _sub(s: SubscriptionImpl): void {
     if (!this.connected || !this.infoReceived) {
       return
     }
     if (s.queue) {
-      this.sendCommand(`SUB ${s.subject} ${s.queue} ${s.sid}\r\n`)
+      this.sendControlCommand(`SUB ${s.subject} ${s.queue} ${s.sid}\r\n`)
     } else {
-      this.sendCommand(`SUB ${s.subject} ${s.sid}\r\n`)
+      this.sendControlCommand(`SUB ${s.subject} ${s.sid}\r\n`)
     }
   }
 
@@ -1288,12 +1298,12 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
       if (max !== undefined) {
         const wireMax = max - s.receivedAtReconnect
         if (wireMax > 0) {
-          this.sendCommand(`UNSUB ${s.sid} ${wireMax}\r\n`)
+          this.sendControlCommand(`UNSUB ${s.sid} ${wireMax}\r\n`)
         } else {
-          this.sendCommand(`UNSUB ${s.sid}\r\n`)
+          this.sendControlCommand(`UNSUB ${s.sid}\r\n`)
         }
       } else {
-        this.sendCommand(`UNSUB ${s.sid}\r\n`)
+        this.sendControlCommand(`UNSUB ${s.sid}\r\n`)
       }
     }
     s.max = max
@@ -1314,7 +1324,7 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
       const remaining = s.max - s.received
       if (remaining > 0) {
         if (this.connected && this.infoReceived) {
-          this.sendCommand(`UNSUB ${s.sid} ${remaining}\r\n`)
+          this.sendControlCommand(`UNSUB ${s.sid} ${remaining}\r\n`)
         }
       } else {
         this.subscriptions.cancel(s)
@@ -1387,6 +1397,7 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
     } finally {
       this._closed = true
       this.outbound.reset()
+      this.controlFrames.clear()
       this.raceTimer?.cancel()
       this.dialDelay?.cancel()
       this.closed.resolve(err)
@@ -1448,6 +1459,7 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
     }
     if (this.outbound.size()) {
       const d = this.outbound.drain()
+      this.controlFrames.clear()
       this.transport.send(d)
     }
   }
