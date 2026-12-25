@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AuthorizationError,
+  ClosedConnectionError,
   ConnectionError,
   DrainingConnectionError,
   InvalidArgumentError,
@@ -889,5 +890,53 @@ describe('官方 @nats-io/nats-core 3.5.0 协议契约与状态机回归测试',
     expect(attemptPayloads).toContain('2:SUB fake.ghost 99\r\n')
 
     await nc.close()
+  })
+
+  it('nc.close() 会立即 reject 在途 flush()，且断线重连等待态调用 nc.drain() 不会挂起', async () => {
+    // 1. 服务端吞掉最后一个 PING，在途 flush() 必须在 nc.close() 时 reject ClosedConnectionError
+    let swallowPing = false
+    const adapterFlush = createProgrammableAdapter(({ emitText, onClientLine }) => {
+      onClientLine((line) => {
+        if (line === 'PING' && !swallowPing) {
+          emitText('PONG\r\n')
+        }
+      })
+      queueMicrotask(() => emitText(DEFAULT_INFO))
+    })
+
+    const ncFlush = await connectWithAdapter(adapterFlush, {
+      servers: 'wss://mock.local:8443',
+    })
+    swallowPing = true
+    const pendingFlush = ncFlush.flush()
+    const closeStart = Date.now()
+    await ncFlush.close()
+    await expect(pendingFlush).rejects.toBeInstanceOf(ClosedConnectionError)
+    expect(Date.now() - closeStart).toBeLessThan(3000)
+
+    // 2. 断线后处于长重连退避期（60s），调用 nc.drain() 必须立即收口而不挂起
+    let dropDrain!: () => void
+    const adapterDrain = createProgrammableAdapter(({ emitText, drop, onClientLine }) => {
+      dropDrain = () => drop({ code: 1006, reason: 'network gone', wasClean: false })
+      onClientLine((line) => {
+        if (line === 'PING') emitText('PONG\r\n')
+      })
+      queueMicrotask(() => emitText(DEFAULT_INFO))
+    })
+
+    const ncDrain = await connectWithAdapter(adapterDrain, {
+      servers: 'wss://mock.local:8443',
+      reconnectTimeWait: 60000,
+      reconnectJitter: 0,
+    })
+    ncDrain.subscribe('stay.sub')
+    await ncDrain.flush()
+    dropDrain()
+    await new Promise((r) => setTimeout(r, 10))
+
+    const drainStart = Date.now()
+    await ncDrain.drain()
+    expect(ncDrain.isClosed()).toBe(true)
+    expect(Date.now() - drainStart).toBeLessThan(1000)
   })
 })

@@ -1398,6 +1398,20 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
       this._closed = true
       this.outbound.reset()
       this.controlFrames.clear()
+      // 修正官方在 close() 时未 reject 残留 pongs 的缺陷：
+      // 避免在途 flush() 或关闭/断线瞬间触发的 sub.drain()/nc.drain() 永久挂起。
+      if (this.pongs.length > 0) {
+        const pongs = this.pongs
+        this.pongs = []
+        let pongErr = err
+        if (!pongErr) {
+          pongErr = new ClosedConnectionError()
+          pongErr.stack = ''
+        }
+        pongs.forEach((p) => {
+          p.reject(pongErr)
+        })
+      }
       this.raceTimer?.cancel()
       this.dialDelay?.cancel()
       this.closed.resolve(err)
@@ -1435,6 +1449,12 @@ export class ProtocolHandler implements ParserDispatcher, Replier {
 
   async drain(): Promise<void> {
     this._draining = true
+    // 修正官方在断线重连态调用 nc.drain() 可能永久挂起的缺陷：
+    // 当前无活跃传输层可完成 UNSUB+PING/PONG 往返时，直接进入 close() 完成收口并保留已入队列消息消费。
+    if (!this.connected || !this.transport || this.transport.isClosed) {
+      this.noMorePublishing = true
+      return this.close()
+    }
     const subs = this.subscriptions.all()
     const promises: Array<Promise<void>> = []
     subs.forEach((sub) => {
