@@ -1,6 +1,6 @@
-import { createWebSocketAdapter, type WebSocketConstructor } from './adapters/web'
+import { createWebSocketAdapter, getWebSocketConstructor, type WebSocketConstructor } from './adapters/web'
 import type { NatsConnection, UniNatsConnectionOptions } from './core/types'
-import { connectWithAdapter } from './core/ws_connect'
+import { connectWithAdapter, wsFactoryPlaceholderAdapter } from './core/ws_connect'
 
 export * from './exports'
 export { createWebSocketAdapter, getWebSocketConstructor, type WebSocketConstructor } from './adapters/web'
@@ -12,7 +12,11 @@ export function connect(
   opts: UniNatsConnectionOptions = {},
   customWebSocket?: WebSocketConstructor
 ): Promise<NatsConnection> {
-  const adapter = opts.adapter ?? createWebSocketAdapter(customWebSocket)
+  const adapter =
+    opts.adapter ??
+    (opts.wsFactory && !customWebSocket && !getWebSocketConstructor()
+      ? wsFactoryPlaceholderAdapter
+      : createWebSocketAdapter(customWebSocket))
   return connectWithAdapter(adapter, opts)
 }
 

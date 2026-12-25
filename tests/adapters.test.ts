@@ -214,4 +214,66 @@ describe('platform adapters & entry parity', () => {
     expect(() => createUniSocketAdapter()).toThrowError(NatsUniError)
     expect(() => createWxSocketAdapter()).toThrowError(NatsUniError)
   })
+
+  it('无全局 WebSocket/uni/wx 时通过 nats-uni 与 nats-uni/web 传入 opts.wsFactory 可正常建连', async () => {
+    const createMockSocket = (url: string) => {
+      const ws = {
+        binaryType: 'blob',
+        url,
+        onopen: null as (() => void) | null,
+        onmessage: null as ((e: { data: ArrayBuffer }) => void) | null,
+        onclose: null as ((e: { code: number; reason: string; wasClean: boolean }) => void) | null,
+        onerror: null as ((e: Event) => void) | null,
+        send(data: ArrayBuffer) {
+          const txt = new TextDecoder().decode(new Uint8Array(data))
+          if (txt.includes('PING\r\n')) {
+            queueMicrotask(() => {
+              ws.onmessage?.({ data: toExactArrayBuffer(encodeUtf8('PONG\r\n')) })
+            })
+          }
+        },
+        close() {
+          queueMicrotask(() => {
+            ws.onclose?.({ code: 1000, reason: '', wasClean: true })
+          })
+        },
+      }
+      setTimeout(() => {
+        ws.onopen?.()
+        ws.onmessage?.({
+          data: toExactArrayBuffer(
+            encodeUtf8(
+              'INFO {"server_id":"WSF","version":"2.15.3","proto":1,"go":"1.22","host":"127.0.0.1","port":8443,"headers":true,"max_payload":1048576}\r\n'
+            )
+          ),
+        })
+      }, 0)
+      return ws as unknown as WebSocket
+    }
+
+    const g = globalThis as Record<string, unknown>
+    const origWs = g.WebSocket
+    const origUni = g.uni
+    const origWx = g.wx
+    try {
+      g.WebSocket = undefined
+      g.uni = undefined
+      g.wx = undefined
+
+      const factory = vi.fn(async (url: string) => ({ socket: createMockSocket(url) }))
+      const ncWeb = await webConnect({ servers: 'wss://wsf-web.local:8443', wsFactory: factory })
+      await ncWeb.flush()
+      await ncWeb.close()
+
+      const ncIndex = await indexConnect({ servers: 'wss://wsf-idx.local:8443', wsFactory: factory })
+      await ncIndex.flush()
+      await ncIndex.close()
+
+      expect(factory).toHaveBeenCalledTimes(2)
+    } finally {
+      g.WebSocket = origWs
+      g.uni = origUni
+      g.wx = origWx
+    }
+  })
 })

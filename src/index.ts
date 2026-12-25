@@ -5,7 +5,7 @@ import { NatsUniError } from './core/errors'
 import { feedEntropy, hasEnoughEntropy } from './core/nuid'
 import { getGlobalObject } from './core/runtime'
 import type { NatsConnection, UniNatsConnectionOptions } from './core/types'
-import { connectWithAdapter } from './core/ws_connect'
+import { connectWithAdapter, wsFactoryPlaceholderAdapter } from './core/ws_connect'
 
 export * from './exports'
 export { createWebSocketAdapter, getWebSocketConstructor, type WebSocketConstructor } from './adapters/web'
@@ -74,6 +74,10 @@ export async function connect(opts: UniNatsConnectionOptions = {}): Promise<Nats
 
   if (getWebSocketConstructor()) {
     return connectWithAdapter(createWebSocketAdapter(), opts)
+  }
+
+  if (opts.wsFactory) {
+    return connectWithAdapter(wsFactoryPlaceholderAdapter, opts)
   }
 
   throw new NatsUniError(

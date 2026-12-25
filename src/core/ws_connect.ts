@@ -1,8 +1,22 @@
-import { InvalidArgumentError } from './errors'
+import { InvalidArgumentError, NatsUniError } from './errors'
 import { NatsConnectionImpl } from './nats'
 import { SocketAdapterTransport, type TransportFactory } from './transport'
 import type { NatsConnection, SocketAdapter, UniNatsConnectionOptions } from './types'
 import { applyWssOnly, wsUrlParseFn } from './url'
+
+/**
+ * 占位适配器：仅在无全局 WebSocket/uni/wx 运行时但显式传入 opts.wsFactory 时使用，
+ * 以便对齐官方 @nats-io/nats-core WsConnectionOptions.wsFactory 建连路径。
+ */
+export const wsFactoryPlaceholderAdapter: SocketAdapter = {
+  name: 'wsFactory',
+  connect() {
+    throw new NatsUniError(
+      'UNSUPPORTED_RUNTIME',
+      'No compatible WebSocket adapter available; wsFactory is required.'
+    )
+  },
+}
 
 /**
  * 基于标准 SocketAdapter 建立 WebSocket NATS 连接：
