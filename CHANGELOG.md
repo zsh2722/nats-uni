@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-25
+
 ### 修复
 
 - `ProtocolHandler.resetOutbound()` 改为通过私有引用集合 `controlFrames` 精准剔除未刷新的 `SUB`/`UNSUB` 与 `PING_CMD` 控制帧（与官方直接 `outbound.reset()` 不同，本库保留重连前未发出的 `PUB`/`HPUB` 业务帧），消除重连时重复重放旧控制命令与幽灵订阅风险，同时避免误删任意二进制载荷。
@@ -61,7 +63,8 @@
 
 - 初始化 `nats-uni` 多端 NATS WebSocket SDK（兼容 H5、uni-app 与微信小程序）及基础测试套件。
 
-[Unreleased]: https://github.com/zsh2722/nats-uni/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/zsh2722/nats-uni/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/zsh2722/nats-uni/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/zsh2722/nats-uni/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/zsh2722/nats-uni/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/zsh2722/nats-uni/compare/v0.1.0...v0.2.0
